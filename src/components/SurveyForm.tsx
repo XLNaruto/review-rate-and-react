@@ -218,6 +218,9 @@ const SurveyForm = ({
   const ethnicityMode: FieldMode = ethnicityOptions.length
     ? ((userInfoModes?.ethnicity_mode as FieldMode) ?? "off")
     : "off";
+  // ethnicity_mode "off" also hides the ethnicity levels of the Race &
+  // Ethnicity picker (absent keeps them, as before the mode existed).
+  const pickerEthnicity = userInfoModes?.ethnicity_mode !== "off";
   const descriptionMode =
     (userInfoModes?.description_mode as FieldMode) ?? "off";
   // Visit type / household income: "off", "optional" or "required" — final
@@ -464,7 +467,8 @@ const SurveyForm = ({
       const raceErr = validateRequiredDemographics(
         demographics,
         ethnicities,
-        races
+        races,
+        pickerEthnicity,
       );
       if (raceErr) e.race = raceErr.message;
     }
@@ -637,7 +641,12 @@ const SurveyForm = ({
     )?.label;
     const raceAndEthnicity =
       raceMode !== "off"
-        ? buildRaceAndEthnicityPayload(about.demographics, ethnicities, races)
+        ? buildRaceAndEthnicityPayload(
+            about.demographics,
+            ethnicities,
+            races,
+            pickerEthnicity,
+          )
         : undefined;
 
     // rating/reaction go on an answer only where the emoji row is asked;
@@ -791,7 +800,12 @@ const SurveyForm = ({
         raceAndEthnicity={
           raceMode !== "off"
             ? (initialSubmission?.raceAndEthnicity ??
-              buildRaceAndEthnicityPayload(demographics, ethnicities, races))
+              buildRaceAndEthnicityPayload(
+                demographics,
+                ethnicities,
+                races,
+                pickerEthnicity,
+              ))
             : undefined
         }
       />
@@ -1014,6 +1028,7 @@ const SurveyForm = ({
             <div ref={raceRef}>
               <EthnicityRaceFields
                 idPrefix="survey"
+                showEthnicity={pickerEthnicity}
                 required={raceMode === "required"}
                 error={errors.race}
                 value={demographics}

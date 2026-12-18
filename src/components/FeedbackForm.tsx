@@ -176,6 +176,9 @@ const FeedbackForm = ({
   const ethnicityMode: FieldMode = ethnicityOptions.length
     ? ((userInfoModes?.ethnicity_mode as FieldMode) ?? "off")
     : "off";
+  // ethnicity_mode "off" also hides the ethnicity levels of the Race &
+  // Ethnicity picker (absent keeps them, as before the mode existed).
+  const pickerEthnicity = userInfoModes?.ethnicity_mode !== "off";
   const descriptionMode =
     (userInfoModes?.description_mode as FieldMode) ?? "off";
   // Visit type / household income: "off", "optional" or "required" — final
@@ -437,6 +440,7 @@ const FeedbackForm = ({
         demographics,
         ethnicities,
         races,
+        pickerEthnicity,
       );
       if (raceErr) e.race = raceErr.message;
     }
@@ -611,7 +615,12 @@ const FeedbackForm = ({
     )?.label;
     const raceAndEthnicity =
       raceMode !== "off"
-        ? buildRaceAndEthnicityPayload(about.demographics, ethnicities, races)
+        ? buildRaceAndEthnicityPayload(
+            about.demographics,
+            ethnicities,
+            races,
+            pickerEthnicity,
+          )
         : undefined;
 
     setSubmitting(true);
@@ -790,7 +799,12 @@ const FeedbackForm = ({
         raceAndEthnicity={
           raceMode !== "off"
             ? (initialSubmission?.raceAndEthnicity ??
-              buildRaceAndEthnicityPayload(demographics, ethnicities, races))
+              buildRaceAndEthnicityPayload(
+                demographics,
+                ethnicities,
+                races,
+                pickerEthnicity,
+              ))
             : undefined
         }
       />
@@ -1084,6 +1098,7 @@ const FeedbackForm = ({
         <div ref={raceRef}>
           <EthnicityRaceFields
             idPrefix="feedback"
+            showEthnicity={pickerEthnicity}
             required={raceMode === "required"}
             error={errors.race}
             value={demographics}

@@ -111,7 +111,11 @@ export type ProfileAnswer = { field_id: string; option_id: string };
 export const getProfilePrompts = (data: any): ProfilePrompt[] =>
   Array.isArray(data?.profile_prompts)
     ? (data.profile_prompts as ProfilePrompt[]).filter(
-        (p) => p?.field_id && Array.isArray(p.options) && p.options.length > 0,
+        (p) =>
+          p?.field_id &&
+          (p.mode as string) !== "off" &&
+          Array.isArray(p.options) &&
+          p.options.length > 0,
       )
     : [];
 

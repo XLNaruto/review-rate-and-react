@@ -24,6 +24,9 @@ type EthnicityRaceFieldsProps = {
   // Set after a failed submit; the message is shown under the exact level that
   // is missing (ethnicity / sub-ethnicity / race / sub-race), not at the end.
   error?: string;
+  // False when ethnicity_mode is "off": the Ethnicity / Sub-ethnicities levels
+  // are hidden and only the race levels are asked.
+  showEthnicity?: boolean;
 };
 
 const Pill = ({
@@ -56,6 +59,7 @@ const EthnicityRaceFields = ({
   idPrefix = "demographics",
   required = false,
   error,
+  showEthnicity = true,
 }: EthnicityRaceFieldsProps) => {
   const reqClass = required ? "required" : "";
   const live = useDemographicsData();
@@ -64,24 +68,30 @@ const EthnicityRaceFields = ({
   // After a failed submit (error set), show a message under EVERY missing
   // required level — not just the first — so each section flags itself.
   const fieldErrors: Partial<Record<DemographicField, string>> = error
-    ? collectRequiredDemographicErrors(value, ethnicities, races)
+    ? collectRequiredDemographicErrors(value, ethnicities, races, showEthnicity)
     : {};
   const fieldError = (field: DemographicField) =>
     fieldErrors[field] ? (
-      <p role="alert" className="mt-1.5 text-xs text-red-500">{fieldErrors[field]}</p>
+      <p role="alert" className="mt-1.5 text-xs text-red-500">
+        {fieldErrors[field]}
+      </p>
     ) : null;
   const selectedEthnicity = ethnicities.find(
-    (e) => e.categoryId === value.ethnicityCategoryId
+    (e) => e.categoryId === value.ethnicityCategoryId,
   );
   const selectedRaces = races.filter((r) =>
-    value.raceCategoryIds.includes(r.categoryId)
+    value.raceCategoryIds.includes(r.categoryId),
   );
   // Sub-races available across every currently-selected race category.
   const availableSubRaces = selectedRaces.flatMap((r) => r.subRaces);
 
   const setEthnicity = (categoryId: number | null) => {
     // Switching ethnicity invalidates the prior sub-ethnicity picks.
-    onChange({ ...value, ethnicityCategoryId: categoryId, subEthnicityIds: [] });
+    onChange({
+      ...value,
+      ethnicityCategoryId: categoryId,
+      subEthnicityIds: [],
+    });
   };
 
   const toggleSubEthnicity = (id: number) => {
@@ -126,42 +136,46 @@ const EthnicityRaceFields = ({
   return (
     <>
       {/* Ethnicity — single select */}
-      <div className="mb-5">
-        <label className={`field-label ${reqClass}`}>Ethnicity</label>
-        <SelectDropdown
-          id={`${idPrefix}-ethnicity`}
-          value={
-            value.ethnicityCategoryId != null
-              ? String(value.ethnicityCategoryId)
-              : ""
-          }
-          onChange={(v) => setEthnicity(v ? Number(v) : null)}
-          options={ethnicities.map((e) => ({
-            label: e.categoryName,
-            value: String(e.categoryId),
-          }))}
-          placeholder="Select your ethnicity"
-        />
-        {fieldError("ethnicity")}
-      </div>
-
-      {/* Sub-ethnicities — only when the picked ethnicity has them; multi select */}
-      {selectedEthnicity && selectedEthnicity.subEthnicities.length > 0 && (
+      {showEthnicity && (
         <div className="mb-5">
-          <label className={`field-label ${reqClass}`}>Sub-ethnicities</label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {selectedEthnicity.subEthnicities.map((s) => (
-              <Pill
-                key={s.id}
-                label={s.name}
-                active={value.subEthnicityIds.includes(s.id)}
-                onClick={() => toggleSubEthnicity(s.id)}
-              />
-            ))}
-          </div>
-          {fieldError("subEthnicity")}
+          <label className={`field-label ${reqClass}`}>Ethnicity</label>
+          <SelectDropdown
+            id={`${idPrefix}-ethnicity`}
+            value={
+              value.ethnicityCategoryId != null
+                ? String(value.ethnicityCategoryId)
+                : ""
+            }
+            onChange={(v) => setEthnicity(v ? Number(v) : null)}
+            options={ethnicities.map((e) => ({
+              label: e.categoryName,
+              value: String(e.categoryId),
+            }))}
+            placeholder="Select your ethnicity"
+          />
+          {fieldError("ethnicity")}
         </div>
       )}
+
+      {/* Sub-ethnicities — only when the picked ethnicity has them; multi select */}
+      {showEthnicity &&
+        selectedEthnicity &&
+        selectedEthnicity.subEthnicities.length > 0 && (
+          <div className="mb-5">
+            <label className={`field-label ${reqClass}`}>Sub-ethnicities</label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {selectedEthnicity.subEthnicities.map((s) => (
+                <Pill
+                  key={s.id}
+                  label={s.name}
+                  active={value.subEthnicityIds.includes(s.id)}
+                  onClick={() => toggleSubEthnicity(s.id)}
+                />
+              ))}
+            </div>
+            {fieldError("subEthnicity")}
+          </div>
+        )}
 
       {/* Races — multi select */}
       <div className="mb-5">

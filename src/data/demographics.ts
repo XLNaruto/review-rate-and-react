@@ -38,7 +38,7 @@ const bySortOrder = (a: DemographicTreeNode, b: DemographicTreeNode) =>
 // Map the API tree to the category/sub shapes the UI consumes, honouring the
 // admin-defined `sort_order` at both levels.
 export const mapEthnicityTree = (
-  tree: DemographicTreeNode[]
+  tree: DemographicTreeNode[],
 ): EthnicityCategory[] =>
   [...tree].sort(bySortOrder).map((n) => ({
     categoryId: n.id,
@@ -149,10 +149,7 @@ export const hasDemographics = (v: DemographicsValue): boolean =>
 // Which level of the ethnicity/race block a required-validation error belongs
 // to, so the form can render the message under that exact section.
 export type DemographicField =
-  | "ethnicity"
-  | "subEthnicity"
-  | "race"
-  | "subRace";
+  "ethnicity" | "subEthnicity" | "race" | "subRace";
 
 export type DemographicError = { field: DemographicField; message: string };
 
@@ -160,18 +157,22 @@ export type DemographicError = { field: DemographicField; message: string };
 // level is enforced only when it actually has options to pick: a sub-level is
 // required only if the chosen parent exposes sub-items. Returns the first
 // failing level (top-down) with its message, or null when everything is filled.
+// `includeEthnicity` is false when ethnicity_mode is "off": the picker then
+// hides its ethnicity levels, so they are neither checked nor sent.
 export const validateRequiredDemographics = (
   v: DemographicsValue,
   ethnicities: EthnicityCategory[],
-  races: RaceCategory[]
+  races: RaceCategory[],
+  includeEthnicity = true,
 ): DemographicError | null => {
   // Ethnicity (+ its sub-ethnicities when the chosen ethnicity has any).
-  if (v.ethnicityCategoryId == null)
+  if (includeEthnicity && v.ethnicityCategoryId == null)
     return { field: "ethnicity", message: "Please select your ethnicity." };
   const ethnicity = ethnicities.find(
-    (e) => e.categoryId === v.ethnicityCategoryId
+    (e) => e.categoryId === v.ethnicityCategoryId,
   );
   if (
+    includeEthnicity &&
     ethnicity &&
     ethnicity.subEthnicities.length > 0 &&
     !ethnicity.subEthnicities.some((s) => v.subEthnicityIds.includes(s.id))
@@ -185,12 +186,12 @@ export const validateRequiredDemographics = (
   if (v.raceCategoryIds.length === 0)
     return { field: "race", message: "Please select your race." };
   const selectedRaces = races.filter((r) =>
-    v.raceCategoryIds.includes(r.categoryId)
+    v.raceCategoryIds.includes(r.categoryId),
   );
   const missingSubRace = selectedRaces.some(
     (r) =>
       r.subRaces.length > 0 &&
-      !r.subRaces.some((s) => v.subRaceIds.includes(s.id))
+      !r.subRaces.some((s) => v.subRaceIds.includes(s.id)),
   );
   if (missingSubRace)
     return { field: "subRace", message: "Please select your sub-race." };
@@ -204,16 +205,19 @@ export const validateRequiredDemographics = (
 export const collectRequiredDemographicErrors = (
   v: DemographicsValue,
   ethnicities: EthnicityCategory[],
-  races: RaceCategory[]
+  races: RaceCategory[],
+  includeEthnicity = true,
 ): Partial<Record<DemographicField, string>> => {
   const errors: Partial<Record<DemographicField, string>> = {};
 
   // Ethnicity (+ its sub-ethnicities when the chosen ethnicity has any).
-  if (v.ethnicityCategoryId == null) {
+  if (!includeEthnicity) {
+    // ethnicity_mode is "off": nothing to check.
+  } else if (v.ethnicityCategoryId == null) {
     errors.ethnicity = "Please select your ethnicity.";
   } else {
     const ethnicity = ethnicities.find(
-      (e) => e.categoryId === v.ethnicityCategoryId
+      (e) => e.categoryId === v.ethnicityCategoryId,
     );
     if (
       ethnicity &&
@@ -228,12 +232,12 @@ export const collectRequiredDemographicErrors = (
     errors.race = "Please select your race.";
   } else {
     const selectedRaces = races.filter((r) =>
-      v.raceCategoryIds.includes(r.categoryId)
+      v.raceCategoryIds.includes(r.categoryId),
     );
     const missingSubRace = selectedRaces.some(
       (r) =>
         r.subRaces.length > 0 &&
-        !r.subRaces.some((s) => v.subRaceIds.includes(s.id))
+        !r.subRaces.some((s) => v.subRaceIds.includes(s.id)),
     );
     if (missingSubRace) errors.subRace = "Please select your sub-race.";
   }
@@ -265,12 +269,15 @@ export const hasRaceAndEthnicity = (p?: RaceAndEthnicityPayload): boolean =>
 export const buildRaceAndEthnicityPayload = (
   v: DemographicsValue,
   ethnicities: EthnicityCategory[],
-  races: RaceCategory[]
+  races: RaceCategory[],
+  includeEthnicity = true,
 ): RaceAndEthnicityPayload | undefined => {
+  if (!includeEthnicity)
+    v = { ...v, ethnicityCategoryId: null, subEthnicityIds: [] };
   if (!hasDemographics(v)) return undefined;
 
   const ethnicityCat = ethnicities.find(
-    (e) => e.categoryId === v.ethnicityCategoryId
+    (e) => e.categoryId === v.ethnicityCategoryId,
   );
   const ethnicity = ethnicityCat
     ? {
