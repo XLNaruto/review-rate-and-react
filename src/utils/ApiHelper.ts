@@ -72,7 +72,12 @@ export const postData = async (
 };
 
 // API CALL for GET method
-export const getData = async (api: any, params: any, headers: any) => {
+export const getData = async (
+  api: any,
+  params: any,
+  headers: any,
+  options: { skipRateLimitGate?: boolean } = {}
+) => {
   try {
     const url = `${URL.apiUrl}${api}`;
 
@@ -81,11 +86,12 @@ export const getData = async (api: any, params: any, headers: any) => {
       headers: headers['headers']
     });
 
-    if (handleRateLimit(response)) return response;
+    if (!options.skipRateLimitGate && handleRateLimit(response)) return response;
     return response;
   } catch (error: any) {
     console.log('Error:', error.message);
-    if (handleRateLimit(error?.response)) return error?.response;
+    if (!options.skipRateLimitGate && handleRateLimit(error?.response))
+      return error?.response;
     return error?.response;
   }
 };

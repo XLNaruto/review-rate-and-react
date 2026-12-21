@@ -1,6 +1,6 @@
 // App.tsx
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Outlet } from "react-router-dom";
 import { Toaster } from "sonner";
 import SkeletonReaction from "./components/SkeletonReaction";
 import ConnectionBanner from "./components/ConnectionBanner";
@@ -11,24 +11,44 @@ const { BASE_URL } = import.meta.env;
 
 const ScanQr = lazy(() => import("./pages/scanqr/ScanQr"));
 const NotFound = lazy(() => import("./pages/notfound/NotFound"));
+const Kiosk = lazy(() => import("./pages/kiosk/Kiosk"));
+
+// Layout of the QR review pages (unchanged by kiosk mode).
+const SiteLayout = () => (
+  <>
+    <ConnectionBanner />
+    <RateLimitGate />
+    <div className="min-h-dvh flex flex-col">
+      <Suspense fallback={<SkeletonReaction />}>
+        <main className="flex-1">
+          <Outlet />
+        </main>
+        <Footer />
+      </Suspense>
+    </div>
+  </>
+);
 
 const App = () => {
   return (
     <BrowserRouter basename={BASE_URL}>
       <Toaster position="top-center" richColors />
-      <ConnectionBanner />
-      <RateLimitGate />
-      <div className="min-h-dvh flex flex-col">
-        <Suspense fallback={<SkeletonReaction />}>
-          <main className="flex-1">
-            <Routes>
-              <Route path="/:slug" element={<ScanQr />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </main>
-          <Footer />
-        </Suspense>
-      </div>
+      <Routes>
+        {/* Declared before /:slug so "kiosk" is never read as a QR slug. The
+            kiosk has its own full-screen layout and handles offline/429 itself. */}
+        <Route
+          path="/kiosk"
+          element={
+            <Suspense fallback={null}>
+              <Kiosk />
+            </Suspense>
+          }
+        />
+        <Route element={<SiteLayout />}>
+          <Route path="/:slug" element={<ScanQr />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
     </BrowserRouter>
   );
 };

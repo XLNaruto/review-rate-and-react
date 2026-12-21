@@ -24,9 +24,19 @@ type Props = {
   value: SurveyRateReactValue;
   onChange: (next: SurveyRateReactValue) => void;
   reactions?: ScanQrReaction[];
+  /** Reactions shown inline before the "more" trigger. */
+  visibleCount?: number;
+  /** Bigger tap targets (kiosk). */
+  large?: boolean;
 };
 
-const SurveyReactionRow = ({ value, onChange, reactions = [] }: Props) => {
+const SurveyReactionRow = ({
+  value,
+  onChange,
+  reactions = [],
+  visibleCount,
+  large = false,
+}: Props) => {
   const { reaction: selectedReaction, rating: selectedRating } = value;
   const reactionList = [...reactions].sort(
     (a, b) => a.display_order - b.display_order,
@@ -111,6 +121,8 @@ const SurveyReactionRow = ({ value, onChange, reactions = [] }: Props) => {
         reactions={reactionList}
         onSelect={(type) => onChange({ reaction: type, rating: null })}
         circleClassName="border-2 border-white"
+        visibleCount={visibleCount}
+        large={large}
       />
     );
   }
@@ -192,12 +204,12 @@ const SurveyReactionRow = ({ value, onChange, reactions = [] }: Props) => {
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         style={style}
-        className={`absolute z-20 w-8 h-8 rounded-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing border-2 border-white shadow-md ${
+        className={`absolute z-20 ${large ? "w-11 h-11" : "w-8 h-8"} rounded-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing border-2 border-white shadow-md ${
           isDragging ? "scale-110" : ""
         } transition-transform duration-150 ease-out`}
       >
         <SmartImage
-          className="w-[22px] h-[22px] object-contain pointer-events-none"
+          className={`${large ? "w-[30px] h-[30px]" : "w-[22px] h-[22px]"} object-contain pointer-events-none`}
           wrapperClassName="rounded-full"
           src={resolveReactionSrc(r.media_url)}
           alt={r.label}
@@ -214,7 +226,7 @@ const SurveyReactionRow = ({ value, onChange, reactions = [] }: Props) => {
             }}
             type="button"
             onClick={() => setRating(n)}
-            className={`relative w-[40px] h-[40px] rounded-full flex items-center justify-center text-[18px] font-semibold cursor-pointer transition-colors ${
+            className={`relative ${large ? "w-[56px] h-[56px] text-[22px]" : "w-[40px] h-[40px] text-[18px]"} rounded-full flex items-center justify-center font-semibold cursor-pointer transition-colors ${
               active
                 ? "bg-brand text-white"
                 : "bg-surface-soft text-black hover:bg-brand hover:text-white"

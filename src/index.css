@@ -155,3 +155,19 @@ body {
     @apply rounded-[30px] p-5;
   }
 }
+/* Kiosk mode (set on <html> while /kiosk is mounted): no page scroll, no
+   pull-to-refresh, no text selection or long-press callout, no double-tap zoom. */
+html.kiosk-mode,
+html.kiosk-mode body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html.kiosk-mode body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}

@@ -19,25 +19,37 @@ type ReactionPickerProps = {
   visibleCount?: number;
   /** Extra classes applied to every reaction circle (e.g. a white border). */
   circleClassName?: string;
+  /** Marks this reaction as chosen (used where the picker stays on screen). */
+  selectedType?: string | null;
+  /** Bigger tap targets (kiosk). */
+  large?: boolean;
 };
 
 const ReactionCircle = ({
   reaction,
   onClick,
   className = "",
+  selected = false,
+  large = false,
 }: {
   reaction: ScanQrReaction;
   onClick: () => void;
   className?: string;
+  selected?: boolean;
+  large?: boolean;
 }) => (
   <button
     type="button"
     onClick={onClick}
+    aria-label={reaction.label}
+    aria-pressed={selected || undefined}
     style={{ backgroundColor: reaction.background_color }}
-    className={`group relative shrink-0 w-[40px] h-[40px] rounded-full flex items-center justify-center overflow-hidden cursor-pointer transition-transform duration-200 ease-out hover:scale-125 active:scale-110 ${className}`}
+    className={`group relative shrink-0 rounded-full flex items-center justify-center overflow-hidden cursor-pointer transition-transform duration-200 ease-out hover:scale-125 active:scale-110 ${
+      large ? "w-[60px] h-[60px]" : "w-[40px] h-[40px]"
+    } ${selected ? "ring-[3px] ring-black ring-offset-2 scale-110" : ""} ${className}`}
   >
     <SmartImage
-      className="w-[26px] h-[26px] object-contain"
+      className={`${large ? "w-[38px] h-[38px]" : "w-[26px] h-[26px]"} object-contain`}
       wrapperClassName="rounded-full"
       src={resolveReactionSrc(reaction.media_url)}
       alt={reaction.label}
@@ -50,6 +62,8 @@ const ReactionPicker = ({
   onSelect,
   visibleCount = 4,
   circleClassName = "",
+  selectedType = null,
+  large = false,
 }: ReactionPickerProps) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -90,6 +104,8 @@ const ReactionPicker = ({
           reaction={r}
           onClick={() => handleSelect(r.type)}
           className={circleClassName}
+          selected={selectedType === r.type}
+          large={large}
         />
       ))}
 
@@ -143,6 +159,8 @@ const ReactionPicker = ({
                     reaction={r}
                     onClick={() => handleSelect(r.type)}
                     className={circleClassName}
+                    selected={selectedType === r.type}
+                    large={large}
                   />
                 ))}
               </div>
