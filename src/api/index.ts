@@ -155,6 +155,13 @@ export const getEthnicityOptions = (data: any): EthnicityOption[] => {
     : [];
 };
 
+// Anonymity notice shown above the first "about you" question
+// (`about_you.notice`). Plain text; null/blank means show nothing.
+export const getAboutNotice = (data: any): string => {
+  const notice = data?.about_you?.notice;
+  return typeof notice === "string" ? notice.trim() : "";
+};
+
 // Gender answers from `about_you.options.gender`; falls back to the four
 // values the API accepts when an older payload doesn't carry the list.
 export type GenderOption = { value: string; label: string };
@@ -334,6 +341,9 @@ export type SurveyAnswer = {
 export type SurveyReviewPayload = {
   kind: "survey";
   survey_id: string;
+  // The printed QR the survey was opened from (scan-qr's top-level
+  // `qr_code_id`). Left out when the survey was opened from its own link.
+  qr_code_id?: string;
   // Time from form open to submit, in milliseconds.
   completion_ms?: number;
   description?: string;
@@ -427,6 +437,11 @@ export type SubmitErrorAction =
   // Anything else: a message, the form stays filled in.
   | { type: "toast"; message: string };
 
+// 409 on a survey submit: the day's question changed while the form was open.
+export const SURVEY_QUESTION_NOT_TODAY = "SURVEY_QUESTION_NOT_TODAY";
+export const SURVEY_QUESTION_CHANGED_MESSAGE =
+  "A new question just opened. Please answer today's question.";
+
 const STALE_FORM_CODES = new Set([
   "REVIEW_ANSWER_TYPE_MISMATCH",
   "REVIEW_ANSWER_OPTION_INVALID",
@@ -462,10 +477,10 @@ export const classifySubmitError = (response: any): SubmitErrorAction => {
       type: "reaction_unavailable",
       message: "That reaction isn't available any more. Please pick another.",
     };
-  if (code === "SURVEY_QUESTION_NOT_TODAY")
+  if (code === SURVEY_QUESTION_NOT_TODAY)
     return {
       type: "refresh",
-      message: "Today's question has changed. Please answer the new one.",
+      message: SURVEY_QUESTION_CHANGED_MESSAGE,
     };
   if (code === "QR_NOT_FOUND" || code === "SURVEY_NOT_FOUND")
     return { type: "blocked", state: { kind: "not_found" } };

@@ -10,6 +10,7 @@ import InvalidQr from "../../components/InvalidQr";
 import ScanClosed from "../../components/ScanClosed";
 import { toAbsoluteUrl } from "../../utils/Assets";
 import {
+  getAboutNotice,
   getEthnicityOptions,
   getGenderOptions,
   getVisitTypeOptions,
@@ -27,6 +28,7 @@ import {
   saveQrClosed,
   removeQrData,
   type QrClosed,
+  type SubmissionRecord,
 } from "../../utils/SubmissionStore";
 import { isRateLimited } from "../../utils/RateLimit";
 
@@ -39,6 +41,28 @@ const resolveSrc = (src: string) =>
     : /^(https?:)?\/\//i.test(src) || src.startsWith("data:")
       ? src
       : toAbsoluteUrl(src);
+
+// The form a scan-qr payload renders, as saved with its submission.
+const formKind = (data: any) =>
+  data?.kind === "survey" || data?.kind === "survey_qr"
+    ? "survey"
+    : data?.kind === "product_qr" || data?.qr?.type === "product"
+      ? "product_qr"
+      : "business_qr";
+
+// A saved submission belongs to this page when it was made on the same kind of
+// form and, for a survey, answered every question shown now (a daily-question
+// survey asks a new one each day).
+const submissionMatches = (data: any, saved: SubmissionRecord) => {
+  if (saved.kind !== formKind(data)) return false;
+  if (saved.kind !== "survey") return true;
+  const answered = {
+    ...saved.payload?.answers,
+    ...saved.payload?.rrAnswers,
+  };
+  const questions: any[] = data?.survey?.questions ?? [];
+  return questions.every((q) => q?.id && q.id in answered);
+};
 
 const ScanQr = () => {
   const { slug = "" } = useParams<{ slug: string }>();
@@ -53,49 +77,43 @@ const ScanQr = () => {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      // 1) Instant paint from IndexedDB: if we already cached this QR's page
-      //    data and the user's submission, render right away — no skeleton.
-      //    The leading await also keeps every setState below off the effect's
-      //    synchronous path (react-hooks/set-state-in-effect).
+      // The same printed code can be a survey one day and a business QR the
+      // next, so the page is always rendered from a fresh scan: the IndexedDB
+      // copy is only a fallback for when the network can't answer. The leading
+      // await also keeps every setState below off the effect's synchronous
+      // path (react-hooks/set-state-in-effect).
       const [cached, saved, cachedClosed] = await Promise.all([
         slug ? getQrData(slug) : Promise.resolve(null),
         slug ? getSubmission(slug) : Promise.resolve(null),
         slug ? getQrClosed(slug) : Promise.resolve(null),
       ]);
       if (cancelled) return;
-      if (cachedClosed) {
-        // Last answer was a 403: paint the closed screen, not the cached form,
-        // so it doesn't flash before the revalidation below confirms it.
-        setClosed(cachedClosed);
-        setLoading(false);
-      } else if (cached) {
-        setData(cached);
-        if (saved) {
+
+      // Restore the "thank you" summary only for a submission made on the page
+      // that's shown now (same kind and, for a survey, the same questions).
+      const showPage = (page: any) => {
+        setData(page);
+        if (saved && submissionMatches(page, saved)) {
           setSubmission(saved.payload);
           setSubmitted(true);
+        } else {
+          setSubmission(null);
+          setSubmitted(false);
         }
-        setLoading(false);
-      }
+      };
 
-      // 2) Revalidate from the network (stale-while-revalidate). On the very
-      //    first visit there's no cache, so this is what hides the skeleton.
-      //    Skip it entirely while a rate-limit window is open — the gate is
-      //    already covering the page and the request would just 429 again.
+      // Skip the request entirely while a rate-limit window is open — the gate
+      // is already covering the page and the request would just 429 again.
       const result = slug && !isRateLimited() ? await getScanQr(slug) : null;
       if (cancelled) return;
       if (result?.status === "ok") {
         setClosed(null);
-        setData(result.data);
+        showPage(result.data);
         saveQrData(slug, result.data);
-        if ((!cached || cachedClosed) && saved) {
-          setSubmission(saved.payload);
-          setSubmitted(true);
-        }
       } else if (result?.status === "closed") {
         // Valid slug, but responses are off. Keep the cached page in IndexedDB
         // (it's still the right page once the business reopens) and show the
-        // reason the API gave us instead of the form. Remember it so the next
-        // refresh opens on this screen rather than flashing the form.
+        // reason the API gave us instead of the form.
         const next: QrClosed = {
           code: result.code,
           message: result.message,
@@ -104,15 +122,19 @@ const ScanQr = () => {
         setClosed(next);
         saveQrClosed(slug, next);
       } else if (result?.status === "not_found") {
-        // The QR is genuinely gone: drop the stale cache so it can't keep
-        // painting on later refreshes, and fall through to <InvalidQr/>.
+        // The QR is genuinely gone: drop the stale cache and fall through to
+        // <InvalidQr/>.
         await removeQrData(slug);
         if (cancelled) return;
         setClosed(null);
         setData(null);
+      } else if (cachedClosed) {
+        // "rate_limited" / "error" / skipped: fall back to the last answer we
+        // had (the gate/retry handles the rest).
+        setClosed(cachedClosed);
+      } else if (cached) {
+        showPage(cached);
       }
-      // "rate_limited" / "error" / skipped: keep whatever we already have
-      // (cached page or skeleton) and let the gate/retry handle it.
       setLoading(false);
     })();
     return () => {
@@ -121,12 +143,22 @@ const ScanQr = () => {
   }, [slug]);
 
   // Re-fetch the scan response, e.g. after the server rejects a respondent-group
-  // option the business just removed, so the form re-renders fresh prompts.
+  // option the business just removed, or the day's survey question changed, so
+  // the form re-renders with fresh data.
   const refreshScan = async () => {
     const result = await getScanQr(slug);
     if (result.status === "ok") {
       setData(result.data);
       saveQrData(slug, result.data);
+    } else if (result.status === "closed") {
+      handleBlocked({
+        kind: "closed",
+        code: result.code,
+        message: result.message,
+        ...(result.details ? { details: result.details } : {}),
+      });
+    } else if (result.status === "not_found") {
+      handleBlocked({ kind: "not_found" });
     }
   };
 
@@ -170,6 +202,7 @@ const ScanQr = () => {
   const genderOptions = getGenderOptions(data);
   const visitTypeOptions = getVisitTypeOptions(data);
   const budgetOptions = getBudgetOptions(data);
+  const aboutNotice = getAboutNotice(data);
   const handleSubmitted = () => {
     setSubmitted(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -215,6 +248,9 @@ const ScanQr = () => {
           <SurveyForm
             onSubmitted={handleSubmitted}
             surveyId={surveyId}
+            // Only the printed QR's id (top-level `qr_code_id`); absent/null
+            // on the survey's own link, so nothing is sent.
+            qrCodeId={data.qr_code_id ?? null}
             slug={slug}
             initialSubmission={submission}
             questions={survey?.questions ?? []}
@@ -229,6 +265,7 @@ const ScanQr = () => {
             reactions={data.reactions ?? []}
             profilePrompts={profilePrompts}
             onRefreshPrompts={refreshScan}
+            aboutNotice={aboutNotice}
           />
         </div>
       </div>
@@ -266,6 +303,7 @@ const ScanQr = () => {
             profilePrompts={profilePrompts}
             onRefreshPrompts={refreshScan}
             reviewQuestion={qr?.review_question}
+            aboutNotice={aboutNotice}
           />
         </div>
       </div>
@@ -305,6 +343,7 @@ const ScanQr = () => {
           profilePrompts={profilePrompts}
           onRefreshPrompts={refreshScan}
           reviewQuestion={qr?.review_question}
+          aboutNotice={aboutNotice}
         />
       </div>
     </div>

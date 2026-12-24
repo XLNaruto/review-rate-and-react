@@ -133,6 +133,8 @@ type FeedbackFormProps = {
   budgetOptions?: AboutOption[];
   /** Switch the page to a state screen after a submit says so. */
   onBlocked?: (state: BlockedState) => void;
+  /** Anonymity notice (`about_you.notice`), plain text; "" shows nothing. */
+  aboutNotice?: string;
 };
 
 const FeedbackForm = ({
@@ -152,6 +154,7 @@ const FeedbackForm = ({
   visitTypeOptions = [],
   budgetOptions = [],
   onBlocked,
+  aboutNotice = "",
 }: FeedbackFormProps) => {
   // The admin can override the reaction/rating prompt per QR code; an empty or
   // whitespace-only value means "use the default question".
@@ -190,6 +193,14 @@ const FeedbackForm = ({
   const budgetMode = visitBudgetMode(userInfoModes?.budget_mode, budgetOptions);
   const showVisitType = visitTypeMode !== "off";
   const showBudget = budgetMode !== "off";
+  // Any "about you" question shown (the anonymity notice sits above the first).
+  const hasAboutYou =
+    profilePrompts.length > 0 ||
+    [genderMode, postalMode, ethnicityMode, raceMode, emailMode, ageMode].some(
+      (m) => m !== "off",
+    ) ||
+    showVisitType ||
+    showBudget;
   // Live ethnicity/race reference data (with static fallback) — used both to
   // render the fields and to resolve ids→names for the save payload.
   // Only fetched when the picker is shown (RV-16).
@@ -1002,6 +1013,12 @@ const FeedbackForm = ({
             <p role="alert" className="mt-1.5 text-xs text-red-500">{errors.service}</p>
           )}
         </div>
+      )}
+
+      {aboutNotice && hasAboutYou && (
+        <p className="mb-4 text-[13px] leading-snug text-placeholder whitespace-pre-line">
+          {aboutNotice}
+        </p>
       )}
 
       {profilePrompts.map((p) => (

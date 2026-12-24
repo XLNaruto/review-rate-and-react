@@ -18,6 +18,8 @@ import {
   REVIEW_PII_REQUIRED,
   REVIEW_PROFILE_OPTION_INVALID,
   REVIEW_PROFILE_REQUIRED,
+  SURVEY_QUESTION_CHANGED_MESSAGE,
+  SURVEY_QUESTION_NOT_TODAY,
   type AboutOption,
   type BlockedState,
   type EthnicityOption,
@@ -101,6 +103,8 @@ const profileKey = (fieldId: string) => `profile:${fieldId}`;
 type SurveyFormProps = {
   onSubmitted?: () => void;
   surveyId: string;
+  /** Printed QR the survey was opened from; null/empty on the survey's own link. */
+  qrCodeId?: string | null;
   slug: string;
   initialSubmission?: SurveySubmission | null;
   questions: SurveyQuestion[];
@@ -124,6 +128,8 @@ type SurveyFormProps = {
   profilePrompts?: ProfilePrompt[];
   /** Re-fetches the scan response (fresh profile prompts). */
   onRefreshPrompts?: () => Promise<void>;
+  /** Anonymity notice (`about_you.notice`), plain text; "" shows nothing. */
+  aboutNotice?: string;
 };
 
 const emptyRR: SurveyRateReactValue = { reaction: null, rating: null };
@@ -191,6 +197,7 @@ const RadioDot = ({ checked }: { checked: boolean }) => (
 const SurveyForm = ({
   onSubmitted,
   surveyId,
+  qrCodeId,
   slug,
   initialSubmission,
   questions,
@@ -205,6 +212,7 @@ const SurveyForm = ({
   reactions = [],
   profilePrompts = [],
   onRefreshPrompts,
+  aboutNotice = "",
 }: SurveyFormProps) => {
   const emailMode = (userInfoModes?.email_mode as FieldMode) ?? "off";
   const ageMode = (userInfoModes?.age_mode as FieldMode) ?? "off";
@@ -232,6 +240,14 @@ const SurveyForm = ({
   const budgetMode = visitBudgetMode(userInfoModes?.budget_mode, budgetOptions);
   const showVisitType = visitTypeMode !== "off";
   const showBudget = budgetMode !== "off";
+  // Any "about you" question shown (the anonymity notice sits above the first).
+  const hasAboutYou =
+    profilePrompts.length > 0 ||
+    [genderMode, postalMode, ethnicityMode, raceMode, emailMode, ageMode].some(
+      (m) => m !== "off",
+    ) ||
+    showVisitType ||
+    showBudget;
   // Ethnicity/race reference data — used to resolve ids→names for the payload.
   // Only fetched when the picker is shown (RV-16).
   const { ethnicities, races } = useDemographicsData(raceMode !== "off");
@@ -286,6 +302,10 @@ const SurveyForm = ({
   const [consent, setConsent] = useState(!!initialSubmission);
   const [submitted, setSubmitted] = useState(!!initialSubmission);
   const [submitting, setSubmitting] = useState(false);
+  // Set when a submit hit 409 SURVEY_QUESTION_NOT_TODAY and the scan was
+  // reloaded with today's question.
+  const [questionNotice, setQuestionNotice] = useState("");
+  const formTopRef = useRef<HTMLDivElement>(null);
 
   // Start of the fill-in, for `completion_ms` on submit.
   const [startedAt] = useState(() => Date.now());
@@ -681,6 +701,7 @@ const SurveyForm = ({
     const response: any = await submitReview({
       kind: "survey",
       survey_id: surveyId,
+      ...(qrCodeId ? { qr_code_id: qrCodeId } : {}),
       completion_ms: msSince(startedAt),
       answers: builtAnswers,
       ...(descriptionMode !== "off" && trimmedDescription
@@ -712,6 +733,16 @@ const SurveyForm = ({
     if (!["200", "201"].includes(String(response?.status))) {
       if (await handleProfileError(response)) return;
       if (handlePiiError(response)) return;
+      if (response?.data?.error === SURVEY_QUESTION_NOT_TODAY) {
+        // The day's question changed while the form was open: load today's
+        // question. The "about you" answers live in this component's state and
+        // are kept as they are.
+        await onRefreshPrompts?.();
+        setErrors({});
+        setQuestionNotice(SURVEY_QUESTION_CHANGED_MESSAGE);
+        focusEl(formTopRef.current);
+        return;
+      }
       await handleSubmitError(response, {
         onBlocked,
         onRefresh: onRefreshPrompts,
@@ -832,7 +863,15 @@ const SurveyForm = ({
     ) : null;
 
   return (
-    <div className="animate-fade-in-up [animation-delay:320ms]">
+    <div ref={formTopRef} className="animate-fade-in-up [animation-delay:320ms]">
+      {questionNotice && (
+        <p
+          role="status"
+          className="mb-4 rounded-2xl bg-amber-100 px-4 py-3 text-[14px] text-amber-800"
+        >
+          {questionNotice}
+        </p>
+      )}
       {sorted.map((q, idx) => {
         const trivia = q.pool === "trivia";
         const promptId = `survey-q-${q.id}`;
@@ -938,6 +977,11 @@ const SurveyForm = ({
       })}
 
       <div className="mt-6">
+          {aboutNotice && hasAboutYou && (
+            <p className="mb-4 text-[13px] leading-snug text-placeholder whitespace-pre-line">
+              {aboutNotice}
+            </p>
+          )}
           {profilePrompts.map((p) => (
             <ProfilePromptField
               key={p.field_id}
