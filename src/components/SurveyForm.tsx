@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import SurveyReactionRow, { type SurveyRateReactValue } from "./SurveyReactionRow";
 import SurveySummary from "./SurveySummary";
 import SelectDropdown from "./SelectDropdown";
@@ -101,6 +101,8 @@ const profileKey = (fieldId: string) => `profile:${fieldId}`;
 type SurveyFormProps = {
   onSubmitted?: () => void;
   surveyId: string;
+  /** The printed QR scanned this visit (`qr_code_id` of the scan); null for a survey's own link. */
+  qrCodeId?: string | null;
   slug: string;
   initialSubmission?: SurveySubmission | null;
   questions: SurveyQuestion[];
@@ -124,6 +126,10 @@ type SurveyFormProps = {
   profilePrompts?: ProfilePrompt[];
   /** Re-fetches the scan response (fresh profile prompts). */
   onRefreshPrompts?: () => Promise<void>;
+  /** `about_you.notice`: anonymity text shown above the group questions; null hides it. */
+  aboutNotice?: string | null;
+  /** `about_you.feedback_type` is "employee": anonymous staff wording. */
+  isEmployee?: boolean;
 };
 
 const emptyRR: SurveyRateReactValue = { reaction: null, rating: null };
@@ -191,6 +197,7 @@ const RadioDot = ({ checked }: { checked: boolean }) => (
 const SurveyForm = ({
   onSubmitted,
   surveyId,
+  qrCodeId,
   slug,
   initialSubmission,
   questions,
@@ -205,6 +212,8 @@ const SurveyForm = ({
   reactions = [],
   profilePrompts = [],
   onRefreshPrompts,
+  aboutNotice = null,
+  isEmployee = false,
 }: SurveyFormProps) => {
   const emailMode = (userInfoModes?.email_mode as FieldMode) ?? "off";
   const ageMode = (userInfoModes?.age_mode as FieldMode) ?? "off";
@@ -681,6 +690,7 @@ const SurveyForm = ({
     const response: any = await submitReview({
       kind: "survey",
       survey_id: surveyId,
+      ...(qrCodeId ? { qr_code_id: qrCodeId } : {}),
       completion_ms: msSince(startedAt),
       answers: builtAnswers,
       ...(descriptionMode !== "off" && trimmedDescription
@@ -714,7 +724,13 @@ const SurveyForm = ({
       if (handlePiiError(response)) return;
       await handleSubmitError(response, {
         onBlocked,
-        onRefresh: onRefreshPrompts,
+        onRefresh: async () => {
+          await onRefreshPrompts?.();
+          // e.g. today's question changed while the page was open: bring the
+          // new question into view. Department etc. stay as picked.
+          if (response?.data?.error === "SURVEY_QUESTION_NOT_TODAY")
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        },
       });
       return;
     }
@@ -824,6 +840,16 @@ const SurveyForm = ({
     );
   }
 
+  // An employee survey with a single question (the daily question) needs no
+  // "Question 1" heading.
+  const hideQuestionNumber = isEmployee && sorted.length === 1;
+
+  // The anonymity notice sits right above the Department question; without
+  // one, above the first group question.
+  const noticeFieldId =
+    profilePrompts.find((p) => /department/i.test(p.label))?.field_id ??
+    profilePrompts[0]?.field_id;
+
   const errorText = (key: string, className = "mt-1.5") =>
     errors[key] ? (
       <p role="alert" className={`${className} text-xs text-red-500`}>
@@ -846,8 +872,14 @@ const SurveyForm = ({
               errors[q.id] ? "border border-red-500" : ""
             }`}
           >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <p className="font-bold text-[14px]">Question {idx + 1}</p>
+            <div
+              className={`flex items-center justify-between gap-2 ${
+                hideQuestionNumber && !trivia ? "" : "mb-2"
+              }`}
+            >
+              {!hideQuestionNumber && (
+                <p className="font-bold text-[14px]">Question {idx + 1}</p>
+              )}
               {trivia && (
                 <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[12px] font-semibold">
                   Trivia · just for fun
@@ -938,18 +970,31 @@ const SurveyForm = ({
       })}
 
       <div className="mt-6">
+          {/* No group questions: the notice still leads the "about you" block. */}
+          {aboutNotice && !noticeFieldId && (
+            <p className="mb-4 text-[13px] leading-snug text-placeholder whitespace-pre-line">
+              {aboutNotice}
+            </p>
+          )}
           {profilePrompts.map((p) => (
+            <Fragment key={p.field_id}>
+            {aboutNotice && p.field_id === noticeFieldId && (
+              <p className="mb-4 text-[13px] leading-snug text-placeholder whitespace-pre-line">
+                {aboutNotice}
+              </p>
+            )}
             <ProfilePromptField
-              key={p.field_id}
               ref={(el) => {
                 profileRefs.current[p.field_id] = el;
               }}
               idPrefix="survey"
               prompt={p}
+              alwaysDropdown
               value={profile[p.field_id] ?? ""}
               onChange={(v) => setProfileAnswer(p.field_id, v)}
               error={errors[profileKey(p.field_id)]}
             />
+            </Fragment>
           ))}
 
           {genderMode !== "off" && (
@@ -1154,7 +1199,7 @@ const SurveyForm = ({
           <textarea
             ref={descriptionRef}
             id="survey-desc"
-            placeholder="Tell us more (optional). You can name a staff member who helped you."
+placeholder="Tell us more (optional)"
             maxLength={TEXT_MAX}
             value={description}
             onChange={(e) => {

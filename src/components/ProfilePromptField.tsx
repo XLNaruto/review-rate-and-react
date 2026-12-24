@@ -15,6 +15,9 @@ type ProfilePromptFieldProps = {
   idPrefix: string;
   // Always render chips, whatever the option count.
   alwaysPills?: boolean;
+  // Always render a dropdown, whatever the option count (respondent-group
+  // questions such as Salary / Union, Department, Shift).
+  alwaysDropdown?: boolean;
 };
 
 // One respondent-group question ("Department", "Shift", …): single-choice pills
@@ -23,12 +26,24 @@ type ProfilePromptFieldProps = {
 // sits on the field's wrapper so the form can scroll to it and focus its first
 // control on a validation error.
 const ProfilePromptField = forwardRef<HTMLDivElement, ProfilePromptFieldProps>(
-  ({ prompt, value, onChange, error, idPrefix, alwaysPills = false }, ref) => {
+  (
+    {
+      prompt,
+      value,
+      onChange,
+      error,
+      idPrefix,
+      alwaysPills = false,
+      alwaysDropdown = false,
+    },
+    ref,
+  ) => {
     const required = prompt.mode === "required";
     const labelId = `${idPrefix}-profile-${prompt.field_id}-label`;
     const errorId = `${idPrefix}-profile-${prompt.field_id}-error`;
     const usePills =
-      alwaysPills || prompt.options.length <= MAX_PILL_OPTIONS;
+      !alwaysDropdown &&
+      (alwaysPills || prompt.options.length <= MAX_PILL_OPTIONS);
 
     return (
       <div ref={ref} className="mb-5">
@@ -99,7 +114,7 @@ const ProfilePromptField = forwardRef<HTMLDivElement, ProfilePromptFieldProps>(
               value: o.id,
             }))}
             placeholder="Select"
-            searchable
+            searchable={prompt.options.length > MAX_PILL_OPTIONS}
             allowDeselect={!required}
             ariaLabelledBy={labelId}
             ariaRequired={required}

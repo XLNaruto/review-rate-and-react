@@ -194,6 +194,19 @@ export const getVisitTypeOptions = (data: any): AboutOption[] =>
 export const getBudgetOptions = (data: any): AboutOption[] =>
   getAboutOptions(data, "budget");
 
+// `about_you.notice`: the anonymity text shown above the group questions, as
+// plain text. null / blank → nothing is shown.
+export const getAboutNotice = (data: any): string | null => {
+  const n = data?.about_you?.notice;
+  return typeof n === "string" && n.trim() ? n.trim() : null;
+};
+
+// `about_you.feedback_type`, e.g. "employee" for a staff survey.
+export const getFeedbackType = (data: any): string | null =>
+  typeof data?.about_you?.feedback_type === "string"
+    ? data.about_you.feedback_type
+    : null;
+
 // The per-prompt modes. Most live under `user_info_modes`; ethnicity_mode and
 // race_mode may also come top-level on the scan response, so fall back to those.
 export const getUserInfoModes = (data: any) => ({
@@ -334,6 +347,9 @@ export type SurveyAnswer = {
 export type SurveyReviewPayload = {
   kind: "survey";
   survey_id: string;
+  // The printed QR that was scanned (daily-question codes). Copied from this
+  // visit's scan response; left out for a survey's own link.
+  qr_code_id?: string;
   // Time from form open to submit, in milliseconds.
   completion_ms?: number;
   description?: string;
@@ -386,6 +402,8 @@ export const PII_FIELD_ERROR_KEYS: Record<string, string> = {
 export const REVIEW_DESCRIPTION_REQUIRED = "REVIEW_DESCRIPTION_REQUIRED";
 // 400 when a survey answer is missing its emoji / points.
 export const REVIEW_ANSWER_REACTION_REQUIRED = "REVIEW_ANSWER_REACTION_REQUIRED";
+// 400 when the sent qr_code_id doesn't show this survey.
+export const REVIEW_QR_SURVEY_MISMATCH = "REVIEW_QR_SURVEY_MISMATCH";
 // 400 when the chosen reaction was turned off by the vendor.
 export const REACTION_NOT_AVAILABLE = "REACTION_NOT_AVAILABLE";
 
@@ -428,6 +446,7 @@ export type SubmitErrorAction =
   | { type: "toast"; message: string };
 
 const STALE_FORM_CODES = new Set([
+  REVIEW_QR_SURVEY_MISMATCH,
   "REVIEW_ANSWER_TYPE_MISMATCH",
   "REVIEW_ANSWER_OPTION_INVALID",
   "REVIEW_ANSWER_QUESTION_MISMATCH",
@@ -465,7 +484,7 @@ export const classifySubmitError = (response: any): SubmitErrorAction => {
   if (code === "SURVEY_QUESTION_NOT_TODAY")
     return {
       type: "refresh",
-      message: "Today's question has changed. Please answer the new one.",
+      message: "A new question just opened. Please answer today's question.",
     };
   if (code === "QR_NOT_FOUND" || code === "SURVEY_NOT_FOUND")
     return { type: "blocked", state: { kind: "not_found" } };

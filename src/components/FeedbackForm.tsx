@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toAbsoluteUrl } from "../utils/Assets";
 import FeedbackSummary from "./FeedbackSummary";
 import ReactionPicker from "./ReactionPicker";
@@ -121,6 +121,8 @@ type FeedbackFormProps = {
   reviewQuestion?: string | null;
   /** Respondent-group questions, in display order. */
   profilePrompts?: ProfilePrompt[];
+  /** `about_you.notice`: anonymity text shown above the Department question; null hides it. */
+  aboutNotice?: string | null;
   /** Re-fetches the scan response (fresh profile prompts). */
   onRefreshPrompts?: () => Promise<void>;
   /** Business QR: the vendor offers services (`is_product`). */
@@ -146,6 +148,7 @@ const FeedbackForm = ({
   reactions = [],
   reviewQuestion,
   profilePrompts = [],
+  aboutNotice = null,
   onRefreshPrompts,
   isProduct = false,
   genderOptions,
@@ -811,6 +814,12 @@ const FeedbackForm = ({
     );
   }
 
+  // The anonymity notice sits right above the Department question (or the
+  // first group question when there's no Department).
+  const noticeFieldId =
+    profilePrompts.find((p) => /department/i.test(p.label))?.field_id ??
+    profilePrompts[0]?.field_id;
+
   return (
     <div className="animate-fade-in-up [animation-delay:320ms]">
       {!selectedReaction && (
@@ -1005,17 +1014,24 @@ const FeedbackForm = ({
       )}
 
       {profilePrompts.map((p) => (
-        <ProfilePromptField
-          key={p.field_id}
-          ref={(el) => {
-            profileRefs.current[p.field_id] = el;
-          }}
-          idPrefix="feedback"
-          prompt={p}
-          value={profile[p.field_id] ?? ""}
-          onChange={(v) => setProfileAnswer(p.field_id, v)}
-          error={errors[profileKey(p.field_id)]}
-        />
+        <Fragment key={p.field_id}>
+          {aboutNotice && p.field_id === noticeFieldId && (
+            <p className="mb-4 text-[13px] leading-snug text-placeholder whitespace-pre-line">
+              {aboutNotice}
+            </p>
+          )}
+          <ProfilePromptField
+            ref={(el) => {
+              profileRefs.current[p.field_id] = el;
+            }}
+            idPrefix="feedback"
+            prompt={p}
+            alwaysDropdown
+            value={profile[p.field_id] ?? ""}
+            onChange={(v) => setProfileAnswer(p.field_id, v)}
+            error={errors[profileKey(p.field_id)]}
+          />
+        </Fragment>
       ))}
 
       {genderMode !== "off" && (
@@ -1225,7 +1241,7 @@ const FeedbackForm = ({
           <textarea
             ref={descriptionRef}
             id="description"
-            placeholder="Tell us more (optional). You can name a staff member who helped you."
+            placeholder="Tell us more (optional)"
             maxLength={TEXT_MAX}
             value={description}
             onChange={(e) => {

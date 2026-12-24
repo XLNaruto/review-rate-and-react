@@ -14,6 +14,8 @@ import {
   getGenderOptions,
   getVisitTypeOptions,
   getBudgetOptions,
+  getAboutNotice,
+  getFeedbackType,
   getProfilePrompts,
   getScanQr,
   getUserInfoModes,
@@ -40,6 +42,27 @@ const resolveSrc = (src: string) =>
       ? src
       : toAbsoluteUrl(src);
 
+// A daily-question survey (the API picks today's question). Its question
+// changes every morning, so it's never cached on the phone.
+const isDailySurvey = (d: any) =>
+  (d?.kind === "survey" || d?.kind === "survey_qr") &&
+  d?.survey?.question_day != null;
+
+// A saved "thank you" belongs to this page only if it answered the questions
+// shown now. For a daily question this hides yesterday's answer.
+const submissionMatches = (d: any, payload: any) => {
+  if (!isDailySurvey(d)) return true;
+  const ids: string[] = (d?.survey?.questions ?? []).map((q: any) => q?.id);
+  const answered = { ...payload?.answers, ...payload?.rrAnswers };
+  return ids.length > 0 && ids.every((id) => id && id in answered);
+};
+
+// Daily-question surveys are asked fresh on every scan, never stored.
+const cacheScan = (slug: string, next: any) => {
+  if (isDailySurvey(next)) removeQrData(slug);
+  else saveQrData(slug, next);
+};
+
 const ScanQr = () => {
   const { slug = "" } = useParams<{ slug: string }>();
   const [data, setData] = useState<any>(null);
@@ -49,6 +72,10 @@ const ScanQr = () => {
   // Set when the API answers 403: the slug is valid but the QR isn't taking
   // responses right now. Takes precedence over any cached page below.
   const [closed, setClosed] = useState<QrClosed | null>(null);
+  // `qr_code_id` of a survey scan, taken only from this visit's network
+  // response (never the cached page or the URL), and sent back on submit so
+  // the answer records which printed code it came from.
+  const [scanQrCodeId, setScanQrCodeId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,7 +95,7 @@ const ScanQr = () => {
         // so it doesn't flash before the revalidation below confirms it.
         setClosed(cachedClosed);
         setLoading(false);
-      } else if (cached) {
+      } else if (cached && !isDailySurvey(cached)) {
         setData(cached);
         if (saved) {
           setSubmission(saved.payload);
@@ -86,10 +113,15 @@ const ScanQr = () => {
       if (result?.status === "ok") {
         setClosed(null);
         setData(result.data);
-        saveQrData(slug, result.data);
-        if ((!cached || cachedClosed) && saved) {
+        setScanQrCodeId(result.data?.qr_code_id ?? null);
+        cacheScan(slug, result.data);
+        if (saved && submissionMatches(result.data, saved.payload)) {
           setSubmission(saved.payload);
           setSubmitted(true);
+        } else {
+          // e.g. yesterday's answer on a daily-question code: show the form.
+          setSubmission(null);
+          setSubmitted(false);
         }
       } else if (result?.status === "closed") {
         // Valid slug, but responses are off. Keep the cached page in IndexedDB
@@ -121,12 +153,24 @@ const ScanQr = () => {
   }, [slug]);
 
   // Re-fetch the scan response, e.g. after the server rejects a respondent-group
-  // option the business just removed, so the form re-renders fresh prompts.
+  // option the business just removed, or the daily question changed while the
+  // page was open, so the form re-renders fresh questions / prompts. The form
+  // stays mounted, so answers already picked (e.g. Department) are kept.
   const refreshScan = async () => {
     const result = await getScanQr(slug);
     if (result.status === "ok") {
       setData(result.data);
-      saveQrData(slug, result.data);
+      setScanQrCodeId(result.data?.qr_code_id ?? null);
+      cacheScan(slug, result.data);
+    } else if (result.status === "closed") {
+      handleBlocked({
+        kind: "closed",
+        code: result.code,
+        message: result.message,
+        ...(result.details ? { details: result.details } : {}),
+      });
+    } else if (result.status === "not_found") {
+      handleBlocked({ kind: "not_found" });
     }
   };
 
@@ -170,6 +214,8 @@ const ScanQr = () => {
   const genderOptions = getGenderOptions(data);
   const visitTypeOptions = getVisitTypeOptions(data);
   const budgetOptions = getBudgetOptions(data);
+  const aboutNotice = getAboutNotice(data);
+  const isEmployee = getFeedbackType(data) === "employee";
   const handleSubmitted = () => {
     setSubmitted(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -215,6 +261,7 @@ const ScanQr = () => {
           <SurveyForm
             onSubmitted={handleSubmitted}
             surveyId={surveyId}
+            qrCodeId={scanQrCodeId}
             slug={slug}
             initialSubmission={submission}
             questions={survey?.questions ?? []}
@@ -229,6 +276,8 @@ const ScanQr = () => {
             reactions={data.reactions ?? []}
             profilePrompts={profilePrompts}
             onRefreshPrompts={refreshScan}
+            aboutNotice={aboutNotice}
+            isEmployee={isEmployee}
           />
         </div>
       </div>
@@ -265,6 +314,7 @@ const ScanQr = () => {
             reactions={data.reactions ?? []}
             profilePrompts={profilePrompts}
             onRefreshPrompts={refreshScan}
+            aboutNotice={aboutNotice}
             reviewQuestion={qr?.review_question}
           />
         </div>
@@ -304,6 +354,7 @@ const ScanQr = () => {
           reactions={data.reactions ?? []}
           profilePrompts={profilePrompts}
           onRefreshPrompts={refreshScan}
+          aboutNotice={aboutNotice}
           reviewQuestion={qr?.review_question}
         />
       </div>

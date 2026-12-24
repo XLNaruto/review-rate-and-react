@@ -19,8 +19,7 @@ const presets: Record<
   },
   thanks: {
     title: "Thank you",
-    description:
-      "Your reaction and feedback have been recorded. In a real system this would now feed the vendor dashboard analytics automatically.",
+    description: "Thank you. Your answer has been recorded.",
     bg: "bg-success",
     descColor: "text-success-soft",
   },
