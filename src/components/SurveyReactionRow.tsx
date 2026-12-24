@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { toAbsoluteUrl } from "../utils/Assets";
-import SmartImage from "./SmartImage";
+import { AnimatedIcon } from "./reactions/AnimatedIcon";
+import { reactionBgStyle } from "./reactions/reactionBg";
 import ReactionPicker from "./ReactionPicker";
 import type { ScanQrReaction } from "../api";
 
@@ -168,7 +169,7 @@ const SurveyReactionRow = ({ value, onChange, reactions = [] }: Props) => {
       ? "none"
       : "left 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
     touchAction: "none",
-    backgroundColor: r.background_color,
+    ...reactionBgStyle(r.background_color),
   };
 
   return (
@@ -192,15 +193,15 @@ const SurveyReactionRow = ({ value, onChange, reactions = [] }: Props) => {
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         style={style}
-        className={`absolute z-20 w-8 h-8 rounded-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing border-2 border-white shadow-md ${
+        className={`reaction-bg absolute z-20 w-8 h-8 rounded-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing border-2 border-white shadow-md ${
           isDragging ? "scale-110" : ""
         } transition-transform duration-150 ease-out`}
       >
-        <SmartImage
+        <AnimatedIcon
           className="w-[22px] h-[22px] object-contain pointer-events-none"
-          wrapperClassName="rounded-full"
           src={resolveReactionSrc(r.media_url)}
           alt={r.label}
+          decoding="async"
         />
       </button>
       {ratings.map((n, i) => {

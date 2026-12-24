@@ -316,6 +316,7 @@ const ScanQr = () => {
             onRefreshPrompts={refreshScan}
             aboutNotice={aboutNotice}
             reviewQuestion={qr?.review_question}
+            isEmployee={isEmployee}
           />
         </div>
       </div>
@@ -356,6 +357,7 @@ const ScanQr = () => {
           onRefreshPrompts={refreshScan}
           aboutNotice={aboutNotice}
           reviewQuestion={qr?.review_question}
+          isEmployee={isEmployee}
         />
       </div>
     </div>

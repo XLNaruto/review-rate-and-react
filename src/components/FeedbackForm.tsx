@@ -2,7 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toAbsoluteUrl } from "../utils/Assets";
 import FeedbackSummary from "./FeedbackSummary";
 import ReactionPicker from "./ReactionPicker";
-import SmartImage from "./SmartImage";
+import { AnimatedIcon } from "./reactions/AnimatedIcon";
+import { reactionBgStyle } from "./reactions/reactionBg";
 import SelectDropdown from "./SelectDropdown";
 import EthnicityRaceFields from "./EthnicityRaceFields";
 import BusinessServiceField from "./BusinessServiceField";
@@ -28,7 +29,9 @@ import {
   type ProfilePrompt,
   type ScanQrProduct,
   type ScanQrReaction,
+  genderLabelOf,
 } from "../api";
+import { descriptionPlaceholder } from "../utils/descriptionPlaceholder";
 import { saveSubmission } from "../utils/SubmissionStore";
 import { handleSubmitError } from "../utils/submitErrors";
 import { useDemographicsData } from "../hooks/useDemographicsData";
@@ -82,6 +85,8 @@ type FeedbackSubmission = {
   age: string;
   agePreferNotToSay?: boolean;
   gender: string;
+  // The gender answer's label at submit time.
+  genderLabel?: string;
   postalCode: string;
   // Ethnicity question answer (value) and its label at submit time.
   ethnicity?: string;
@@ -135,6 +140,8 @@ type FeedbackFormProps = {
   budgetOptions?: AboutOption[];
   /** Switch the page to a state screen after a submit says so. */
   onBlocked?: (state: BlockedState) => void;
+  /** `about_you.feedback_type` is "employee": anonymous staff wording. */
+  isEmployee?: boolean;
 };
 
 const FeedbackForm = ({
@@ -155,6 +162,7 @@ const FeedbackForm = ({
   visitTypeOptions = [],
   budgetOptions = [],
   onBlocked,
+  isEmployee = false,
 }: FeedbackFormProps) => {
   // The admin can override the reaction/rating prompt per QR code; an empty or
   // whitespace-only value means "use the default question".
@@ -168,7 +176,10 @@ const FeedbackForm = ({
   );
   const emailMode = (userInfoModes?.email_mode as FieldMode) ?? "required";
   const ageMode = (userInfoModes?.age_mode as FieldMode) ?? "off";
-  const genderMode = (userInfoModes?.gender_mode as FieldMode) ?? "off";
+  // Gender answers come from the API only; with none to offer the question is hidden.
+  const genderMode: FieldMode = genderOptions.length
+    ? ((userInfoModes?.gender_mode as FieldMode) ?? "off")
+    : "off";
   // Postal code and ethnicity/race were always shown before these modes
   // existed, so default to "optional" (visible, not enforced) when absent.
   const postalMode =
@@ -410,10 +421,12 @@ const FeedbackForm = ({
       }
     }
 
-    if (genderMode !== "off") {
-      const v = gender.trim();
-      if (!v && genderMode === "required") e.gender = "Gender is required.";
-    }
+    // "Choose not to share" (prefer_not_to_say) is an answer like any other.
+    if (
+      genderMode === "required" &&
+      !genderOptions.some((o) => o.value === gender.trim())
+    )
+      e.gender = "Gender is required.";
 
     for (const p of profilePrompts) {
       if (p.mode === "required" && !profile[p.field_id])
@@ -613,6 +626,12 @@ const FeedbackForm = ({
       profile,
     };
     const sendEthnicity = ethnicityOf(about.ethnicity, about.demographics);
+    // Only an answer the question still offers.
+    const sendGender =
+      genderMode !== "off" &&
+      genderOptions.some((o) => o.value === about.gender.trim())
+        ? about.gender.trim()
+        : "";
     const sendEthnicityLabel = ethnicityOptions.find(
       (o) => o.value === sendEthnicity,
     )?.label;
@@ -652,9 +671,7 @@ const FeedbackForm = ({
       ...(emailMode !== "off" && about.email.trim()
         ? { email: about.email.trim() }
         : {}),
-      ...(genderMode !== "off" && about.gender.trim()
-        ? { gender: about.gender.trim() }
-        : {}),
+      ...(sendGender ? { gender: sendGender } : {}),
       ...(ageMode !== "off" && about.agePreferNotToSay
         ? { age_prefer_not_to_say: true }
         : ageMode !== "off" && about.age.trim()
@@ -704,7 +721,10 @@ const FeedbackForm = ({
       email: about.email,
       age: about.age,
       agePreferNotToSay: about.agePreferNotToSay,
-      gender: about.gender,
+      gender: sendGender,
+      genderLabel: sendGender
+        ? genderLabelOf(sendGender, genderOptions)
+        : undefined,
       postalCode: about.postalCode,
       ethnicity: sendEthnicity,
       ethnicityLabel: sendEthnicityLabel,
@@ -774,7 +794,12 @@ const FeedbackForm = ({
         age={
           ageMode === "off" ? "" : agePreferNotToSay ? "Prefer not to say" : age
         }
-        gender={genderMode !== "off" ? gender : ""}
+        gender={
+          genderMode === "off" || !gender
+            ? ""
+            : (initialSubmission?.genderLabel ??
+              genderLabelOf(gender, genderOptions))
+        }
         postalCode={postalMode !== "off" ? postalCode : ""}
         services={
           serviceMode !== "off"
@@ -918,7 +943,7 @@ const FeedbackForm = ({
                   ? "none"
                   : "left 220ms cubic-bezier(0.22, 1, 0.36, 1)",
                 touchAction: "none",
-                backgroundColor: r.background_color,
+                ...reactionBgStyle(r.background_color),
               };
               return (
                 <button
@@ -938,15 +963,15 @@ const FeedbackForm = ({
                   onPointerUp={handlePointerUp}
                   onPointerCancel={handlePointerUp}
                   style={style}
-                  className={`absolute w-8 h-8 rounded-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing border-2 border-white shadow-md ${
+                  className={`reaction-bg absolute w-8 h-8 rounded-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing border-2 border-white shadow-md ${
                     isDragging ? "scale-110" : ""
                   } transition-transform duration-150 ease-out`}
                 >
-                  <SmartImage
+                  <AnimatedIcon
                     className="w-[22px] h-[22px] object-contain pointer-events-none"
-                    wrapperClassName="rounded-full"
                     src={resolveReactionSrc(r.media_url)}
                     alt={r.label}
+                    decoding="async"
                   />
                 </button>
               );
@@ -1241,7 +1266,7 @@ const FeedbackForm = ({
           <textarea
             ref={descriptionRef}
             id="description"
-            placeholder="Tell us more (optional)"
+            placeholder={descriptionPlaceholder(isEmployee)}
             maxLength={TEXT_MAX}
             value={description}
             onChange={(e) => {

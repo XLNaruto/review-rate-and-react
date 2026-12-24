@@ -1,0 +1,499 @@
+# Review site: changes for Voltava
+
+**Site:** `review.rateandreact.com` (live) and `review.dev.rateandreact.com` (dev)
+**Test pages:** live `/jabWaVS7`, dev `/QAEUJ5jd`
+
+There are 4 changes. The API side of 2, 3 and 4 is already written. It will be on dev, then live, after the next API deploy.
+
+## 1. Stop the thumbs icons blinking on iPhone
+
+**Problem:** on iPhone, the thumbs up and thumbs down icons flash a white circle. The GIF files are fine. Safari draws some frames of a see-through GIF on a white background.
+
+**Fix:** on Safari, draw the GIF on a canvas instead of using `<img>`. The code is at the end of this file and is already used in the vendor app.
+
+1. Add the 3 files. They import each other through `@/`, so change that path if your project uses another one.
+2. Replace `<img>` with `<AnimatedIcon>` for every reaction icon: under the question, in the reaction row, and in the "more reactions" popup. It takes the same props (`src`, `alt`, `className`, `onError`).
+
+Other browsers keep the normal `<img>`. If the GIF can't be loaded or decoded, it goes back to `<img>` by itself.
+
+**Done when:** on an iPhone in dark mode, the icons animate for 30 seconds with no white circle.
+
+## 2. Dark grey circle behind the icons in dark mode
+
+In dark mode, give every reaction the same dark grey circle, for example `#2D2D2D`. Today the circles are tinted, and the laughing face sits on bright yellow. In light mode, keep `background_color` from the API.
+
+## 3. Gender: use the answers from the API
+
+- Show `about_you.options.gender` in the order the API sends it. For Voltava that will be **Male, Female, Choose not to share**. Show `label`, send `value`. Don't keep a fixed list in the site.
+- Voltava's `user_info_modes.gender_mode` will change from `"optional"` to `"required"`. Show the red star and don't submit without an answer. "Choose not to share" (`prefer_not_to_say`) counts as an answer.
+
+**Done when:** the Voltava page shows the 3 answers and the red star, and another business still shows its own 4 answers.
+
+## 4. Trivia days: no "correct" or "wrong"
+
+On Sunday, Tuesday, Thursday and Saturday, Voltava's page will ask one of its own 5 questions with 4 answers: Strongly Agree, Agree, Disagree, Strongly Disagree. `question_day.pool` is still `"trivia"`, but these are opinions, so never show a right or wrong result after the answer.
+
+**Done when:** a trivia-day question shows 4 answers and submits like a survey-day question.
+
+## Small text fix for employee pages
+
+When `about_you.feedback_type` is `"employee"`, the comment box should only say "Tell us more (optional)". Today it adds "You can name a staff member who helped you", which doesn't fit an anonymous employee survey.
+
+---
+
+## Code for change 1
+
+### `src/utils/gif.ts`
+
+```ts
+/**
+ * A small GIF decoder that keeps real transparency, for playing a GIF on a
+ * canvas where the browser's own GIF playback can't be trusted (see
+ * components/reactions/AnimatedIcon).
+ */
+
+export interface GifFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** How long the frame shows, in ms. */
+  delay: number;
+  /** What happens to the frame's area afterwards: 2 = cleared, 3 = put back as it was. */
+  disposal: number;
+  /** The colour index that is see-through; -1 = none. */
+  transparent: number;
+  interlaced: boolean;
+  /** RGB triplets. */
+  palette: Uint8Array;
+  minCodeSize: number;
+  data: Uint8Array;
+}
+
+export interface Gif {
+  width: number;
+  height: number;
+  /** Times the animation plays; Infinity = for ever. */
+  plays: number;
+  frames: GifFrame[];
+}
+
+/** Browsers show a frame with (almost) no delay for 100ms. */
+const delayMs = (hundredths: number) => (hundredths <= 1 ? 100 : hundredths * 10);
+
+/** Reads the GIF's frames, still compressed. Throws when the bytes aren't a usable GIF. */
+export function parseGif(buffer: ArrayBuffer): Gif {
+  const b = new Uint8Array(buffer);
+  if (b[0] !== 0x47 || b[1] !== 0x49 || b[2] !== 0x46) throw new Error('Not a GIF');
+  const u16 = (at: number) => b[at]! | (b[at + 1]! << 8);
+
+  let at = 13;
+  const readPalette = (flags: number) => {
+    const size = 3 * (2 << (flags & 7));
+    at += size;
+    return b.subarray(at - size, at);
+  };
+  /** The data sub-blocks at `at`, joined. */
+  const readBlocks = () => {
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    while (b[at]) {
+      const part = b.subarray(at + 1, at + 1 + b[at]!);
+      parts.push(part);
+      total += part.length;
+      at += 1 + b[at]!;
+    }
+    at += 1;
+    const out = new Uint8Array(total);
+    let to = 0;
+    for (const part of parts) {
+      out.set(part, to);
+      to += part.length;
+    }
+    return out;
+  };
+
+  const globalPalette = b[10]! & 0x80 ? readPalette(b[10]!) : null;
+  const frames: GifFrame[] = [];
+  let plays = 1;
+  let control = { delay: 100, disposal: 0, transparent: -1 };
+
+  while (at < b.length) {
+    const block = b[at];
+    if (block === 0x21) {
+      const label = b[at + 1];
+      at += 2;
+      if (label === 0xf9) {
+        const flags = b[at + 1]!;
+        control = {
+          delay: delayMs(u16(at + 2)),
+          disposal: (flags >> 2) & 7,
+          transparent: flags & 1 ? b[at + 4]! : -1
+        };
+        readBlocks();
+      } else {
+        const body = readBlocks();
+        // NETSCAPE2.0: how many times to repeat after the first play (0 = for ever).
+        if (label === 0xff && body.length >= 14 && body[0] === 0x4e && body[11] === 1) {
+          const repeats = body[12]! | (body[13]! << 8);
+          plays = repeats === 0 ? Infinity : repeats + 1;
+        }
+      }
+    } else if (block === 0x2c) {
+      const [x, y, width, height] = [u16(at + 1), u16(at + 3), u16(at + 5), u16(at + 7)];
+      const flags = b[at + 9]!;
+      at += 10;
+      const palette = flags & 0x80 ? readPalette(flags) : globalPalette;
+      if (!palette) throw new Error('GIF frame without colours');
+      const minCodeSize = b[at]!;
+      at += 1;
+      const interlaced = (flags & 0x40) !== 0;
+      const data = readBlocks();
+      frames.push({ x, y, width, height, ...control, interlaced, palette, minCodeSize, data });
+      control = { delay: 100, disposal: 0, transparent: -1 };
+    } else {
+      break;
+    }
+  }
+
+  const [width, height] = [u16(6), u16(8)];
+  if (!width || !height || frames.length === 0) throw new Error('Empty GIF');
+  return { width, height, plays, frames };
+}
+
+/** Decompresses (LZW) one frame to a colour index per pixel. */
+function readIndexes({ width, height, transparent, minCodeSize, data }: GifFrame): Uint8Array {
+  const total = width * height;
+  const out = new Uint8Array(total);
+  // Pixels missing from a cut-off file stay see-through.
+  if (transparent > 0) out.fill(transparent);
+  if (minCodeSize < 1 || minCodeSize > 8) throw new Error('Bad GIF data');
+
+  const clear = 1 << minCodeSize;
+  const prefix = new Uint16Array(4096);
+  const suffix = new Uint8Array(4096);
+  const stack = new Uint8Array(4097);
+  for (let i = 0; i < clear; i += 1) suffix[i] = i;
+
+  let codeSize = minCodeSize + 1;
+  let next = clear + 2;
+  let previous = -1;
+  let first = 0;
+  let bits = 0;
+  let held = 0;
+  let read = 0;
+  let written = 0;
+
+  while (written < total) {
+    while (held < codeSize) {
+      if (read >= data.length) return out;
+      bits |= data[read]! << held;
+      read += 1;
+      held += 8;
+    }
+    const code = bits & ((1 << codeSize) - 1);
+    bits >>>= codeSize;
+    held -= codeSize;
+
+    if (code === clear) {
+      codeSize = minCodeSize + 1;
+      next = clear + 2;
+      previous = -1;
+      continue;
+    }
+    if (code === clear + 1) break;
+    if (code > next || (previous < 0 && code >= clear)) throw new Error('Bad GIF data');
+
+    let depth = 0;
+    let walk = code;
+    // A code not in the table yet: the previous run plus its own first pixel.
+    if (code === next) {
+      stack[depth] = first;
+      depth += 1;
+      walk = previous;
+    }
+    while (walk >= clear) {
+      stack[depth] = suffix[walk]!;
+      depth += 1;
+      walk = prefix[walk]!;
+    }
+    first = walk;
+    out[written] = first;
+    written += 1;
+    while (depth > 0 && written < total) {
+      depth -= 1;
+      out[written] = stack[depth]!;
+      written += 1;
+    }
+
+    if (previous >= 0 && next < 4096) {
+      prefix[next] = previous;
+      suffix[next] = first;
+      next += 1;
+      if (next === 1 << codeSize && codeSize < 12) codeSize += 1;
+    }
+    previous = code;
+  }
+  return out;
+}
+
+/** The row each stored row of an interlaced frame belongs to. */
+function interlacedRows(height: number): number[] {
+  const rows: number[] = [];
+  for (const [start, step] of [
+    [0, 8],
+    [4, 8],
+    [2, 4],
+    [1, 2]
+  ] as const) {
+    for (let y = start; y < height; y += step) rows.push(y);
+  }
+  return rows;
+}
+
+/**
+ * Paints the frames into `pixels` (RGBA, the GIF's full size). Each frame
+ * builds on the one before, so call it with 0, 1, 2… in order; 0 starts over.
+ */
+export function gifPainter(gif: Gif, pixels: Uint8ClampedArray): (index: number) => void {
+  let kept: Uint8ClampedArray | null = null;
+
+  const clearArea = ({ x, y, width, height }: GifFrame) => {
+    const right = Math.min(x + width, gif.width);
+    for (let row = y; row < Math.min(y + height, gif.height); row += 1) {
+      pixels.fill(0, (row * gif.width + x) * 4, (row * gif.width + right) * 4);
+    }
+  };
+
+  return (index) => {
+    const frame = gif.frames[index]!;
+    const before = gif.frames[index - 1];
+    if (!before) pixels.fill(0);
+    else if (before.disposal === 2) clearArea(before);
+    else if (before.disposal === 3 && kept) pixels.set(kept);
+    if (frame.disposal === 3) kept = pixels.slice();
+
+    const indexes = readIndexes(frame);
+    const { x, y, width, height, palette, transparent } = frame;
+    const rows = frame.interlaced ? interlacedRows(height) : null;
+    for (let stored = 0; stored < height; stored += 1) {
+      const row = y + (rows ? rows[stored]! : stored);
+      if (row >= gif.height) continue;
+      for (let col = 0; col < width && x + col < gif.width; col += 1) {
+        const color = indexes[stored * width + col]!;
+        if (color === transparent) continue;
+        const to = (row * gif.width + x + col) * 4;
+        pixels[to] = palette[color * 3]!;
+        pixels[to + 1] = palette[color * 3 + 1]!;
+        pixels[to + 2] = palette[color * 3 + 2]!;
+        pixels[to + 3] = 255;
+      }
+    }
+  };
+}
+```
+
+### `src/components/reactions/gifPlayer.ts`
+
+```ts
+import { gifPainter, parseGif } from '@/utils/gif';
+
+/** One GIF playing: decoded once, drawn on every canvas that shows it. */
+export interface GifPlayer {
+  width: number;
+  height: number;
+  /** Draws the animation on `view` until the returned function is called. */
+  attach: (view: CanvasRenderingContext2D) => () => void;
+}
+
+/** This far behind (the tab was in the background): carry on from here, don't catch up. */
+const MAX_BEHIND_MS = 500;
+
+function createPlayer(buffer: ArrayBuffer): GifPlayer {
+  const gif = parseGif(buffer);
+  const source = document.createElement('canvas');
+  source.width = gif.width;
+  source.height = gif.height;
+  const context = source.getContext('2d');
+  if (!context) throw new Error('Canvas is not available');
+  const image = context.createImageData(gif.width, gif.height);
+  const paint = gifPainter(gif, image.data);
+  // Now, not on a timer: a GIF that can't be decoded must fail while loading.
+  paint(0);
+
+  const views = new Set<CanvasRenderingContext2D>();
+  let index = 0;
+  let played = 0;
+  let due = 0;
+  let request = 0;
+
+  const drawOn = (view: CanvasRenderingContext2D) => {
+    const { width, height } = view.canvas;
+    view.clearRect(0, 0, width, height);
+    view.imageSmoothingQuality = 'high';
+    view.drawImage(source, 0, 0, width, height);
+  };
+
+  const show = () => {
+    context.putImageData(image, 0, 0);
+    views.forEach(drawOn);
+  };
+
+  const tick = (now: number) => {
+    if (now - due > MAX_BEHIND_MS) due = now;
+    let changed = false;
+    while (now >= due) {
+      if (index === gif.frames.length - 1) {
+        played += 1;
+        // Played out: the last frame stays, as in an <img>.
+        if (played >= gif.plays) {
+          request = 0;
+          if (changed) show();
+          return;
+        }
+      }
+      index = (index + 1) % gif.frames.length;
+      paint(index);
+      due += gif.frames[index]!.delay;
+      changed = true;
+    }
+    if (changed) show();
+    request = requestAnimationFrame(tick);
+  };
+
+  const start = () => {
+    index = 0;
+    played = 0;
+    paint(0);
+    show();
+    if (gif.frames.length === 1) return;
+    due = performance.now() + gif.frames[0]!.delay;
+    request = requestAnimationFrame(tick);
+  };
+
+  return {
+    width: gif.width,
+    height: gif.height,
+    attach: (view) => {
+      views.add(view);
+      if (views.size === 1) start();
+      else drawOn(view);
+      return () => {
+        views.delete(view);
+        if (views.size > 0) return;
+        cancelAnimationFrame(request);
+        request = 0;
+      };
+    }
+  };
+}
+
+const read = async (src: string, init?: RequestInit) => {
+  const response = await fetch(src, init);
+  if (!response.ok) throw new Error(`GIF failed to load (${response.status})`);
+  return response.arrayBuffer();
+};
+
+const players = new Map<string, Promise<GifPlayer>>();
+
+/** The player for a GIF, shared by every icon showing it. Rejects when it can't be played. */
+export const loadGifPlayer = (src: string): Promise<GifPlayer> => {
+  const known = players.get(src);
+  if (known) return known;
+  const loading = read(src)
+    // A copy cached by an <img> may lack the CORS header: ask the server again.
+    .catch(() => read(src, { cache: 'reload' }))
+    .then(createPlayer);
+  players.set(src, loading);
+  loading.catch(() => players.delete(src));
+  return loading;
+};
+```
+
+### `src/components/reactions/AnimatedIcon.tsx`
+
+```tsx
+import { useEffect, useRef, useState, type ImgHTMLAttributes } from 'react';
+import { loadGifPlayer } from './gifPlayer';
+
+/**
+ * Safari, and every browser on an iPhone or iPad, now and then draws a frame of
+ * a see-through GIF on solid white, so the thumbs up / down icons blink.
+ */
+const BLINKS_GIFS = typeof navigator !== 'undefined' && /apple/i.test(navigator.vendor ?? '');
+
+const isGif = (src?: string): src is string => !!src && /\.gif(?:$|[?#])/i.test(src);
+
+type IconProps = ImgHTMLAttributes<HTMLImageElement>;
+
+const GifCanvas = ({
+  src,
+  onFail,
+  alt,
+  title,
+  className,
+  style,
+  width,
+  height
+}: Pick<IconProps, 'alt' | 'title' | 'className' | 'style' | 'width' | 'height'> & {
+  src: string;
+  onFail: () => void;
+}) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const fail = useRef(onFail);
+  fail.current = onFail;
+
+  useEffect(() => {
+    let live = true;
+    let detach: (() => void) | undefined;
+    loadGifPlayer(src)
+      .then((player) => {
+        const canvas = ref.current;
+        if (!live || !canvas) return;
+        const view = canvas.getContext('2d');
+        if (!view) throw new Error('Canvas is not available');
+        // As many pixels as the icon shows on this screen, never more than the GIF has.
+        const shown = Math.max(canvas.clientWidth, canvas.clientHeight) * window.devicePixelRatio;
+        const scale = shown > 0 ? Math.min(1, shown / Math.max(player.width, player.height)) : 1;
+        canvas.width = Math.max(1, Math.round(player.width * scale));
+        canvas.height = Math.max(1, Math.round(player.height * scale));
+        detach = player.attach(view);
+      })
+      .catch(() => {
+        if (live) fail.current();
+      });
+    return () => {
+      live = false;
+      detach?.();
+    };
+  }, [src]);
+
+  return (
+    <canvas
+      ref={ref}
+      title={title}
+      className={className}
+      style={{ width, height, ...style }}
+      {...(alt ? { role: 'img', 'aria-label': alt } : { 'aria-hidden': true })}
+    />
+  );
+};
+
+/**
+ * An `<img>` for reaction icons, with the same props. Where the browser makes
+ * GIFs blink, it plays the GIF on a canvas instead; if that isn't possible it
+ * is the plain `<img>` again, `onError` included.
+ */
+export const AnimatedIcon = (props: IconProps) => {
+  const { src, alt, title, className, style, width, height } = props;
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!BLINKS_GIFS || !isGif(src) || failed === src) return <img {...props} />;
+  return (
+    <GifCanvas
+      src={src}
+      onFail={() => setFailed(src)}
+      {...{ alt, title, className, style, width, height }}
+    />
+  );
+};
+```

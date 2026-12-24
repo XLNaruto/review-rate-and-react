@@ -1,5 +1,7 @@
 import { toAbsoluteUrl } from "../utils/Assets";
 import SmartImage from "./SmartImage";
+import { AnimatedIcon } from "./reactions/AnimatedIcon";
+import { reactionBgStyle } from "./reactions/reactionBg";
 import DemographicsSummary from "./DemographicsSummary";
 import type { RaceAndEthnicityPayload } from "../data/demographics";
 
@@ -41,15 +43,15 @@ const FeedbackSummary = ({
     <div className="border border-success bg-success-tint rounded-[30px] p-5  animate-scale-in">
       <div className="inline-flex items-center border border-success rounded-full px-2 py-1.5 mb-5 animate-pop [animation-delay:200ms]">
         <span
-          style={{ backgroundColor: reactionBg }}
-          className="w-12 h-12 rounded-full flex items-center justify-center overflow-hidden border-2 border-white"
+          style={reactionBgStyle(reactionBg)}
+          className="reaction-bg w-12 h-12 rounded-full flex items-center justify-center overflow-hidden border-2 border-white"
         >
           {reactionMediaUrl && (
-            <SmartImage
+            <AnimatedIcon
               className="w-[30px] h-[30px] object-contain"
-              wrapperClassName="rounded-full"
               src={reactionMediaUrl}
               alt={reactionLabel ?? reaction}
+              decoding="async"
             />
           )}
         </span>
@@ -138,11 +140,7 @@ const FeedbackSummary = ({
             />
             Gender:
           </div>
-          {gender === "prefer_not_to_say" ? (
-            <p className="text-[14px] text-muted">Prefer not to say</p>
-          ) : (
-            <p className="text-[14px] text-muted capitalize">{gender}</p>
-          )}
+          <p className="text-[14px] text-muted">{gender}</p>
         </div>
       )}
   

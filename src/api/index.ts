@@ -155,23 +155,29 @@ export const getEthnicityOptions = (data: any): EthnicityOption[] => {
     : [];
 };
 
-// Gender answers from `about_you.options.gender`; falls back to the four
-// values the API accepts when an older payload doesn't carry the list.
+// Gender answers from `about_you.options.gender`, in the order the API sends
+// them (show `label`, send `value`). Never hardcoded: each business has its own
+// list. An empty list (e.g. an older cached payload) hides the question.
 export type GenderOption = { value: string; label: string };
-
-const DEFAULT_GENDER_OPTIONS: GenderOption[] = [
-  { value: "male", label: "Male" },
-  { value: "female", label: "Female" },
-  { value: "other", label: "Other" },
-  { value: "prefer_not_to_say", label: "Prefer not to say" },
-];
 
 export const getGenderOptions = (data: any): GenderOption[] => {
   const list = data?.about_you?.options?.gender;
-  const opts = Array.isArray(list)
+  return Array.isArray(list)
     ? (list as GenderOption[]).filter((o) => o?.value && o?.label)
     : [];
-  return opts.length ? opts : DEFAULT_GENDER_OPTIONS;
+};
+
+// What the thank-you summary shows for a gender answer: its label from the
+// API, else (an old saved answer) the value made readable.
+export const genderLabelOf = (
+  value: string,
+  options: GenderOption[],
+): string => {
+  if (!value) return "";
+  const label = options.find((o) => o.value === value)?.label;
+  if (label) return label;
+  const text = value.replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
 // Answers for the optional "How often do you visit?" (`visit_type`) and

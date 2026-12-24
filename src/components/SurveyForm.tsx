@@ -25,7 +25,9 @@ import {
   type ProfilePrompt,
   type SurveyAnswer,
   type ScanQrReaction,
+  genderLabelOf,
 } from "../api";
+import { descriptionPlaceholder } from "../utils/descriptionPlaceholder";
 import { saveSubmission } from "../utils/SubmissionStore";
 import { handleSubmitError } from "../utils/submitErrors";
 import { useDemographicsData } from "../hooks/useDemographicsData";
@@ -63,8 +65,9 @@ export type SurveyQuestion = {
   text: string;
   type: "reaction" | "rating_1_5" | "multiple_choice" | "open_text" | string;
   options?: string[] | null;
-  // "trivia" questions are styled as trivia (not scored); anything else is a
-  // survey question.
+  // Which pool today's question came from. "trivia" questions are opinions
+  // too (e.g. Strongly Agree … Strongly Disagree): they look and submit exactly
+  // like survey questions, and never show a right / wrong result.
   pool?: "survey" | "trivia" | string | null;
 };
 
@@ -75,6 +78,8 @@ type SurveySubmission = {
   age: string;
   agePreferNotToSay?: boolean;
   gender: string;
+  // The gender answer's label at submit time.
+  genderLabel?: string;
   postalCode: string;
   // Ethnicity question answer (value) and its label at submit time.
   ethnicity?: string;
@@ -217,7 +222,10 @@ const SurveyForm = ({
 }: SurveyFormProps) => {
   const emailMode = (userInfoModes?.email_mode as FieldMode) ?? "off";
   const ageMode = (userInfoModes?.age_mode as FieldMode) ?? "off";
-  const genderMode = (userInfoModes?.gender_mode as FieldMode) ?? "off";
+  // Gender answers come from the API only; with none to offer the question is hidden.
+  const genderMode: FieldMode = genderOptions.length
+    ? ((userInfoModes?.gender_mode as FieldMode) ?? "off")
+    : "off";
   // Postal code and ethnicity/race were always shown before these modes
   // existed, so default to "optional" (visible, not enforced) when absent.
   const postalMode = (userInfoModes?.postal_code_mode as FieldMode) ?? "optional";
@@ -451,7 +459,11 @@ const SurveyForm = ({
         e.age = "Enter a valid age.";
     }
 
-    if (genderMode === "required" && gender.trim() === "")
+    // "Choose not to share" (prefer_not_to_say) is an answer like any other.
+    if (
+      genderMode === "required" &&
+      !genderOptions.some((o) => o.value === gender.trim())
+    )
       e.gender = "Gender is required.";
 
     // Postal code: required when the mode says so; otherwise, when filled, it
@@ -645,6 +657,12 @@ const SurveyForm = ({
       profile,
     };
     const sendEthnicity = ethnicityOf(about.ethnicity, about.demographics);
+    // Only an answer the question still offers.
+    const sendGender =
+      genderMode !== "off" &&
+      genderOptions.some((o) => o.value === about.gender.trim())
+        ? about.gender.trim()
+        : "";
     const sendEthnicityLabel = ethnicityOptions.find(
       (o) => o.value === sendEthnicity
     )?.label;
@@ -699,9 +717,7 @@ const SurveyForm = ({
       ...(emailMode !== "off" && about.email.trim()
         ? { email: about.email.trim() }
         : {}),
-      ...(genderMode !== "off" && about.gender.trim()
-        ? { gender: about.gender.trim() }
-        : {}),
+      ...(sendGender ? { gender: sendGender } : {}),
       ...(ageMode !== "off" && about.agePreferNotToSay
         ? { age_prefer_not_to_say: true }
         : ageMode !== "off" && about.age.trim()
@@ -741,7 +757,10 @@ const SurveyForm = ({
       email: about.email,
       age: about.age,
       agePreferNotToSay: about.agePreferNotToSay,
-      gender: about.gender,
+      gender: sendGender,
+      genderLabel: sendGender
+        ? genderLabelOf(sendGender, genderOptions)
+        : undefined,
       postalCode: about.postalCode,
       ethnicity: sendEthnicity,
       ethnicityLabel: sendEthnicityLabel,
@@ -796,7 +815,12 @@ const SurveyForm = ({
         age={
           ageMode === "off" ? "" : agePreferNotToSay ? "Prefer not to say" : age
         }
-        gender={genderMode !== "off" ? gender : ""}
+        gender={
+          genderMode === "off" || !gender
+            ? ""
+            : (initialSubmission?.genderLabel ??
+              genderLabelOf(gender, genderOptions))
+        }
         postalCode={postalMode !== "off" ? postalCode : ""}
         description={descriptionMode !== "off" ? description : ""}
         profileAnswers={[
@@ -860,7 +884,6 @@ const SurveyForm = ({
   return (
     <div className="animate-fade-in-up [animation-delay:320ms]">
       {sorted.map((q, idx) => {
-        const trivia = q.pool === "trivia";
         const promptId = `survey-q-${q.id}`;
         return (
           <div
@@ -872,20 +895,9 @@ const SurveyForm = ({
               errors[q.id] ? "border border-red-500" : ""
             }`}
           >
-            <div
-              className={`flex items-center justify-between gap-2 ${
-                hideQuestionNumber && !trivia ? "" : "mb-2"
-              }`}
-            >
-              {!hideQuestionNumber && (
-                <p className="font-bold text-[14px]">Question {idx + 1}</p>
-              )}
-              {trivia && (
-                <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[12px] font-semibold">
-                  Trivia · just for fun
-                </span>
-              )}
-            </div>
+            {!hideQuestionNumber && (
+              <p className="font-bold text-[14px] mb-2">Question {idx + 1}</p>
+            )}
             <p id={promptId} className="text-placeholder text-[14px] mb-4">
               {q.text}
               <span className="text-red-500 ml-0.5">*</span>
@@ -1199,7 +1211,7 @@ const SurveyForm = ({
           <textarea
             ref={descriptionRef}
             id="survey-desc"
-placeholder="Tell us more (optional)"
+            placeholder={descriptionPlaceholder(isEmployee)}
             maxLength={TEXT_MAX}
             value={description}
             onChange={(e) => {

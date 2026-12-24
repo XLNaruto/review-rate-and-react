@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toAbsoluteUrl } from "../utils/Assets";
-import SmartImage from "./SmartImage";
+import { AnimatedIcon } from "./reactions/AnimatedIcon";
+import { reactionBgStyle } from "./reactions/reactionBg";
 import type { ScanQrReaction } from "../api";
 
 // Reaction media is a full CDN url from the API; fall back to resolving
@@ -33,14 +34,14 @@ const ReactionCircle = ({
   <button
     type="button"
     onClick={onClick}
-    style={{ backgroundColor: reaction.background_color }}
-    className={`group relative shrink-0 w-[40px] h-[40px] rounded-full flex items-center justify-center overflow-hidden cursor-pointer transition-transform duration-200 ease-out hover:scale-125 active:scale-110 ${className}`}
+    style={reactionBgStyle(reaction.background_color)}
+    className={`reaction-bg group relative shrink-0 w-[40px] h-[40px] rounded-full flex items-center justify-center overflow-hidden cursor-pointer transition-transform duration-200 ease-out hover:scale-125 active:scale-110 ${className}`}
   >
-    <SmartImage
+    <AnimatedIcon
       className="w-[26px] h-[26px] object-contain"
-      wrapperClassName="rounded-full"
       src={resolveReactionSrc(reaction.media_url)}
       alt={reaction.label}
+      decoding="async"
     />
   </button>
 );

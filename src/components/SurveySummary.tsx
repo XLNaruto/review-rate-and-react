@@ -1,5 +1,7 @@
 import { toAbsoluteUrl } from "../utils/Assets";
 import SmartImage from "./SmartImage";
+import { AnimatedIcon } from "./reactions/AnimatedIcon";
+import { reactionBgStyle } from "./reactions/reactionBg";
 import type { SurveyQuestion } from "./SurveyForm";
 import type { SurveyRateReactValue } from "./SurveyReactionRow";
 import type { ScanQrReaction } from "../api";
@@ -45,14 +47,14 @@ const RateReactPill = ({
   return (
     <div className="inline-flex items-center border border-success rounded-full px-2 py-1.5">
       <span
-        style={{ backgroundColor: reaction.background_color }}
-        className="w-10 h-10 rounded-full flex items-center justify-center overflow-hidden border-2 border-white"
+        style={reactionBgStyle(reaction.background_color)}
+        className="reaction-bg w-10 h-10 rounded-full flex items-center justify-center overflow-hidden border-2 border-white"
       >
-        <SmartImage
+        <AnimatedIcon
           className="w-[26px] h-[26px] object-contain"
-          wrapperClassName="rounded-full"
           src={resolveReactionSrc(reaction.media_url)}
           alt={reaction.label}
+          decoding="async"
         />
       </span>
       {rating != null && (
@@ -194,7 +196,7 @@ const SurveySummary = ({
             />
             Gender:
           </div>
-          <p className="text-[14px] text-muted capitalize">{gender}</p>
+          <p className="text-[14px] text-muted">{gender}</p>
         </div>
       )}
 
