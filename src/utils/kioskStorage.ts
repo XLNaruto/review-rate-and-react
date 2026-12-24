@@ -1,20 +1,18 @@
 // Everything the kiosk keeps on the tablet between reloads. All access is
 // wrapped: a full or blocked localStorage must never white-screen the kiosk.
 
-import type {
-  KioskConfig,
-  KioskDevice,
-  KioskResponse,
-  KioskTriviaQuestion,
-} from "../api/kiosk";
+import { CONFIG_SCHEMA, type KioskConfig, type KioskDevice, type KioskSubmission } from "../api/kiosk";
 
 const KEYS = {
   device: "kiosk.device",
   config: "kiosk.config",
-  queue: "kiosk.queue",
-  trivia: "kiosk.trivia-pool",
-  lockouts: "kiosk.lockouts",
+  etag: "kiosk.config-etag",
+  queue: "kiosk.submissions",
+  lockout: "kiosk.lockout-until",
 } as const;
+
+// Keys from earlier builds, removed on unpair.
+const LEGACY_KEYS = ["kiosk.queue", "kiosk.trivia-pool", "kiosk.lockouts"];
 
 const read = <T>(key: string): T | null => {
   try {
@@ -40,27 +38,30 @@ export const loadDevice = () => {
 };
 export const saveDevice = (d: KioskDevice) => write(KEYS.device, d);
 
-export const loadConfig = () => read<KioskConfig>(KEYS.config);
-export const saveConfig = (c: KioskConfig) => write(KEYS.config, c);
-
-export const loadQueue = () => read<KioskResponse[]>(KEYS.queue) ?? [];
-export const saveQueue = (q: KioskResponse[]) => write(KEYS.queue, q.length ? q : null);
-
-// Item id → epoch ms until which that item can't be answered again.
-export const loadLockouts = () => read<Record<string, number>>(KEYS.lockouts) ?? {};
-export const saveLockouts = (l: Record<string, number>) => write(KEYS.lockouts, l);
-
-// Recently served trivia, so the kiosk can still offer a question offline.
-const TRIVIA_POOL_MAX = 20;
-export const loadTriviaPool = () => read<KioskTriviaQuestion[]>(KEYS.trivia) ?? [];
-export const rememberTrivia = (q: KioskTriviaQuestion) => {
-  const pool = loadTriviaPool().filter((x) => x.question_id !== q.question_id);
-  write(KEYS.trivia, [q, ...pool].slice(0, TRIVIA_POOL_MAX));
+// The ETag belongs to the cached config: a 304 is only safe while that config
+// is still on the tablet, so they are saved and cleared together.
+// A copy cached by an older build has another shape: drop it and refetch.
+export const loadConfig = () => {
+  const c = read<KioskConfig>(KEYS.config);
+  return c?.schema === CONFIG_SCHEMA ? c : null;
 };
+export const loadConfigEtag = () => (loadConfig() ? read<string>(KEYS.etag) : null);
+export const saveConfig = (c: KioskConfig, etag: string | null) => {
+  write(KEYS.config, c);
+  write(KEYS.etag, etag);
+};
+
+export const loadQueue = () =>
+  (read<KioskSubmission[]>(KEYS.queue) ?? []).filter((s) => s?.client_submission_id && s.item_id);
+export const saveQueue = (q: KioskSubmission[]) => write(KEYS.queue, q.length ? q : null);
+
+// Epoch ms (device clock) until which the next visit can't start.
+export const loadLockout = () => read<number>(KEYS.lockout) ?? 0;
+export const saveLockout = (until: number) => write(KEYS.lockout, until > Date.now() ? until : null);
 
 // Unpaired or revoked: forget everything tied to this device.
 export const clearKiosk = () => {
-  for (const k of Object.values(KEYS)) write(k, null);
+  for (const k of [...Object.values(KEYS), ...LEGACY_KEYS]) write(k, null);
 };
 
 // crypto.randomUUID needs a secure context; a tablet on a LAN http URL isn't one.

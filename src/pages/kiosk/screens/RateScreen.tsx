@@ -1,7 +1,6 @@
 import ExperienceHeader from "../../../components/ExperienceHeader";
 import ReactionPicker from "../../../components/ReactionPicker";
 import SurveyReactionRow from "../../../components/SurveyReactionRow";
-import ContactConsentField from "../../../components/ContactConsentField";
 import type { KioskConfig, KioskItem } from "../../../api/kiosk";
 import { ItemTile, KioskButton, KioskScreen } from "../KioskUi";
 import { canSubmitRate, itemReactions } from "../kioskFlow";
@@ -9,7 +8,6 @@ import { canSubmitRate, itemReactions } from "../kioskFlow";
 export type RateValue = {
   reaction: string | null;
   intensity: number | null;
-  consent: boolean;
 };
 
 type Props = {
@@ -21,8 +19,8 @@ type Props = {
 };
 
 const RateScreen = ({ item, config, value, onChange, onSubmit }: Props) => {
-  const reactions = itemReactions(config.reactions, item.reactions);
-  const ready = canSubmitRate(item, config, value);
+  const reactions = itemReactions(config.reactions, item.reaction_ids);
+  const ready = canSubmitRate(item, value);
 
   return (
     <KioskScreen>
@@ -34,7 +32,7 @@ const RateScreen = ({ item, config, value, onChange, onSubmit }: Props) => {
       <ItemTile item={item} className="w-full h-28 rounded-[30px] text-[52px] mb-5 animate-fade-in-up" />
 
       <div className="question-card mb-5 animate-fade-in-up [animation-delay:80ms]">
-        <p className="font-bold text-[18px] mb-5 required">{item.question}</p>
+        <p className="font-bold text-[18px] mb-5 required">{item.question || `How was ${item.title}?`}</p>
 
         {item.intensity ? (
           <>
@@ -61,16 +59,6 @@ const RateScreen = ({ item, config, value, onChange, onSubmit }: Props) => {
           />
         )}
       </div>
-
-      {config.consent.required && (
-        <ContactConsentField
-          id="kiosk-consent"
-          checked={value.consent}
-          onChange={(consent) => onChange({ ...value, consent })}
-          className="mb-5 flex items-start gap-3 text-[13px] leading-snug text-muted-dark cursor-pointer"
-          label={<span className="required">{config.consent.text}</span>}
-        />
-      )}
 
       <KioskButton className="mt-auto" disabled={!ready} onClick={onSubmit}>
         Submit feedback

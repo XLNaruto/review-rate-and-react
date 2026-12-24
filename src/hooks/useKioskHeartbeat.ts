@@ -1,15 +1,14 @@
 import { useEffect, useRef } from "react";
-import { sendKioskHeartbeat } from "../api/kiosk";
+import { APP_VERSION, sendKioskHeartbeat, type KioskHeartbeatReply } from "../api/kiosk";
 
 type BatteryManager = { level: number; charging: boolean };
 type NavigatorWithBattery = Navigator & { getBattery?: () => Promise<BatteryManager> };
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || "dev";
-
-const readBattery = async () => {
+// 0–100, or null where the browser can't read the battery (most of them).
+const readBatteryPct = async () => {
   try {
     const b = await (navigator as NavigatorWithBattery).getBattery?.();
-    return b ? { level: b.level, charging: b.charging } : null;
+    return b ? Math.round(b.level * 100) : null;
   } catch {
     return null;
   }
@@ -18,26 +17,20 @@ const readBattery = async () => {
 type Options = {
   token: string | null;
   intervalSeconds: number;
-  configVersion: number | null;
   pending: number;
-  onNewVersion: (version: number) => void;
+  onReply: (reply: KioskHeartbeatReply) => void;
   onUnpaired: () => void;
 };
 
-// Tells the vendor panel this tablet is alive ("Online" / "Offline 42 min",
-// the offline email alert) and picks up a newer published config.
-export const useKioskHeartbeat = ({
-  token,
-  intervalSeconds,
-  configVersion,
-  pending,
-  onNewVersion,
-  onUnpaired,
-}: Options) => {
-  const latest = useRef({ configVersion, pending, onNewVersion, onUnpaired });
+// POST kiosk/heartbeat every heartbeat_interval_seconds (frontend guide §4.4).
+// It keeps the kiosk "online" in the vendor app (three minutes without one
+// shows it offline), reports the unsent backlog, and returns server_time for
+// the clock offset.
+export const useKioskHeartbeat = ({ token, intervalSeconds, pending, onReply, onUnpaired }: Options) => {
+  const latest = useRef({ pending, onReply, onUnpaired });
 
   useEffect(() => {
-    latest.current = { configVersion, pending, onNewVersion, onUnpaired };
+    latest.current = { pending, onReply, onUnpaired };
   });
 
   useEffect(() => {
@@ -47,23 +40,13 @@ export const useKioskHeartbeat = ({
       // Offline: nothing to send. The server marks the kiosk offline when the
       // beats stop.
       if (!navigator.onLine) return;
-      const battery = await readBattery();
-      const { configVersion: v, pending: p } = latest.current;
       const res = await sendKioskHeartbeat(token, {
-        online: true,
-        battery_level: battery?.level ?? null,
-        charging: battery?.charging ?? null,
         app_version: APP_VERSION,
-        config_version: v,
-        queue_pending: p,
+        battery_pct: await readBatteryPct(),
+        queued_count: latest.current.pending,
       });
       if (res.status === "unpaired") latest.current.onUnpaired();
-      else if (
-        res.status === "ok" &&
-        res.data.config_version != null &&
-        (v == null || res.data.config_version > v)
-      )
-        latest.current.onNewVersion(res.data.config_version);
+      else if (res.status === "ok") latest.current.onReply(res.data);
     };
 
     const first = window.setTimeout(beat, 1_000);

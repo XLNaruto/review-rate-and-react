@@ -18,7 +18,7 @@ Source material in this folder:
 | **Decision: what is live now?** | 0 live items: "No question right now" plus "The next question opens <day, time>". 1 live item: skip Choose and open it directly. 2–5 live items: show Choose. |
 | **Choose** | Up to 5 rows in the vendor's slot order, showing icon, title, subtitle and type. |
 | **A little about you (optional)** | Only when the vendor enables it. Employment type, department and shift as pill fields, each with "Prefer not to say", plus Next and Skip. Use the same pill pattern as the existing demographics fields. |
-| **Rate + React** | Question, 2–6 reactions, optional intensity +1 to +5, consent checkbox and "Submit feedback". Submit is disabled until the required fields are filled. |
+| **Rate + React** | Question, the item's reactions, optional intensity +1 to +5 and "Submit feedback". Submit is disabled until the required fields are filled. |
 | **Trivia question** | Full-width A–D answer pills and "Submit answer". |
 | **Trivia result** | Each part is a vendor option: Correct or Not quite, the answer, the fun fact, "% got it right today", and "How fun was today's trivia?" (reactions + intensity). |
 | **Thank you** | "Your feedback was sent to <business>. It's anonymous." Countdown to reset. When more than one item is live, also show "Rate something else". |
@@ -26,8 +26,8 @@ Source material in this folder:
 Timers and rules (values come from the published config):
 - Reset to Welcome N seconds after Thank you (default 8 s).
 - Reset to Welcome after N seconds idle mid-flow (default 45 s). Returning to Welcome clears any half-finished answer.
-- Lockout between responses (default 20 s) to stop repeat answers.
-- Schedules run on the device by themselves. A schedule change must not need a republish.
+- Lockout after a visit (default 20 s) before the next customer can start.
+- The server sends 7 days of live windows and daily questions; the tablet checks them against server time, so it keeps working offline.
 
 ---
 
@@ -49,23 +49,36 @@ Do not build against guesses. Get these from the backend team first and note the
 
 ---
 
-## 2a. Current status: built on a mock API
+## 2a. Current status: real API only
 
-The module is implemented end to end against a local mock, because the kiosk endpoints don't exist yet.
+The kiosk calls the backend API directly. There is no mock any more. As of 2026-12-23 the kiosk routes return `404 Route … not found` on `api.dev.rateandreact.com`, so pairing shows "Something went wrong on our side" until the backend deploys them.
 
-- **Contract and types:** `src/api/kiosk.ts`. The proposed endpoints from section 2 are implemented as real HTTP calls, with a device-token header (`x-device-token`) and typed results (`ok | unpaired | rate_limited | error`; pairing adds `invalid_code | expired_code`). **Share this file with the backend team** so they can confirm or correct the field names.
-- **Mock:** `src/api/kioskMock.ts`, with sample data from the prototype. Delete it when the API is live.
-- **Switch:** `VITE_APP_KIOSK_MOCK`. Empty or `true` uses the mock. `false` calls the real API.
-- **Mock test knobs** (mock mode only): `/kiosk?scenario=cafe|single|closed|about`, `?at=2026-12-21T07:00` (start the kiosk clock at that local time), `?unpair=1` (forget the pairing). Pair code `123456` pairs, `000000` is expired, and anything else is wrong. Responses the mock receives are kept in `localStorage["kiosk.mock-responses"]`.
+- **Contract:** the backend's frontend guide §4 (tablet app) and `kios/KIOSK_TABLET_API.md`. All of it is in `src/api/kiosk.ts`. Paths are relative to `VITE_APP_API_URL`, and every call except pairing sends `Authorization: Kiosk <device_token>`. `toKioskConfig()` maps the wire format onto the internal `KioskConfig` the screens use, so a backend rename only touches that file.
 
-Assumptions the backend must confirm (all live in `src/api/kiosk.ts`):
-1. Unpaired or revoked device: HTTP 401/410, or error `KIOSK_UNPAIRED` / `KIOSK_REVOKED`. Expired pair code: 410 or `PAIR_CODE_EXPIRED`. Wrong code: 404/422 or `PAIR_CODE_INVALID`.
-2. `POST responses` returns `{ accepted: client_id[] }`. Ids it already stored must also count as accepted (idempotent retries).
-3. `POST heartbeat` returns `{ config_version }`. A higher number makes the kiosk re-fetch the config.
-4. Random schedules carry a `seed` (and optional per-date `windows`). The kiosk derives a 2-hour window between 9 AM and 4 PM from seed + business date.
-5. Trivia questions include `correct_index`, so the result screen also works offline.
+| Call | Use |
+|---|---|
+| `POST kiosk/pair` `{ code, app_version }` | 201 `{ device_token, kiosk, heartbeat_interval_seconds }`. The token is stored once. |
+| `GET kiosk/config` | ETag / `If-None-Match` / 304. Fetched on start, every 5 min, every minute while blocked. Cached on the tablet (7 business days of schedule). |
+| `POST kiosk/heartbeat` `{ app_version, battery_pct?, queued_count }` | Every `heartbeat_interval_seconds`, also while Closed / Not set up. The reply's `server_time` updates the clock offset. |
+| `POST kiosk/submissions` `{ submissions: [...] }` | Batches of up to 50, oldest first. A 200 settles every answer in the batch (`accepted`, `duplicate`, `rejected`; rejected ones are logged). Any other reply keeps the batch for a retry with backoff. |
 
-Where things live: `src/pages/kiosk/` (page, flow reducer, screens), `src/utils/kioskSchedule.ts`, `src/utils/kioskStorage.ts`, and `src/hooks/useKiosk*.ts`. Reused components got optional props only: `ReactionPicker` (`selectedType`, `large`), `SurveyReactionRow` (`visibleCount`, `large`) and `ContactConsentField` (`label`, `className`). `getData` gained the same `skipRateLimitGate` option `postData` already had. The trivia in `SurveyForm.tsx` is a plain multiple-choice question with no result UI, so nothing was extracted from it. The A–D pills live in `screens/TriviaScreen.tsx`.
+- **What is live:** the server sends absolute `live_windows` and per-business-day `questions`. An item is live when server-now is inside one of its windows; a survey or trivia item also needs a `questions` entry with `start ≤ now < end`. "The next question opens" is the next window start, or `next_opening_at`. The tablet no longer runs its own schedule engine.
+- **Server time:** `server_time` from the config and from every heartbeat sets the offset; liveness and `answered_at` use server time.
+- **Flow:** Welcome → About you (if `about_you.ask`) → Choose (skipped with one live item) → item → Thank you. Each visit gets a new `session_id`; "Rate something else" keeps it, a reset starts a new one. An item answered in the visit can't be picked again (the server would answer `duplicate`). After a visit that sent an answer, Welcome waits `lockout_seconds` ("Ready in N").
+- **Items:** product / location → `question_text`, the reactions in `reaction_ids` order (null = the vendor's whole set), 1–5 when `ask_intensity`; sends `reaction` (type slug) and `intensity`. Survey → each of the day's `question_ids` in turn (multiple choice, reaction, 1–5); sends `answers`. Trivia → the day's question (no right answer on the tablet) → "How fun was it?" when `trivia_settings.ask_fun_rating` → sent online at once; the result (`correct`, `correct_option`, `fun_fact`, `pct_right`, each null when off) comes from the reply's `trivia[]`. Offline or no reply within 8 s: a plain "Thanks!" and the answer stays queued.
+- **About you:** built-in questions from `about_you.prompts` with choices from `about_you.options` (age is a number), then the vendor's `about_you.profile` questions. Only a profile question with `mode: "required"` is required (then there's no Skip). The same `about_you` goes with every answer of the visit. `notice` is shown when set.
+- **Every answer** carries `client_submission_id`, `session_id`, `config_version`, `item_id`, `answered_at` (server time) and `completion_ms`.
+- **Pairing code check:** exactly 6 digits, the same rule as the API. Spaces and dashes in a pasted code are ignored. A paste with more than 6 digits is rejected with a message (never cut down to 6), and an incomplete code never reaches the API, so it doesn't use up one of the 10 tries allowed per 15 minutes. A 429 locks the screen with a countdown from `x-ratelimit-reset` / `Retry-After`. No connection, a server error, and a wrong code each get their own message.
+
+Errors: `401 KIOSK_TOKEN_MISSING` / `KIOSK_TOKEN_INVALID` on any call → forget the token and pair again. `403 KIOSK_DISABLED` / `VENDOR_SUSPENDED` on the config → "Closed", retry every minute. `404 KIOSK_NOT_PUBLISHED` → "Not set up yet", retry every minute. `403 VENDOR_SUBSCRIPTION_LOCKED` or `429` on submissions → keep the queue and retry. Pairing: `401 KIOSK_PAIRING_CODE_INVALID` covers a wrong, expired or used code; `400 VALIDATION_ERROR` means the code was not 6 digits.
+
+To confirm with the backend (the guide names the fields, not every shape; the parsing in `src/api/kiosk.ts` accepts the likely variants):
+1. The submissions reply's list key (read as `results`, `submissions` or a bare array) and whether each result echoes `client_submission_id` (otherwise matched by position).
+2. The shape of `about_you.prompts` and `about_you.options` (read as a list of keys, a list of `{ key, mode }`, or a `{ key: mode }` map; options as strings or `{ value, label }`).
+3. The fields of `items[].questions[]` (read as `{ id, text, type, options }`) and whether `pct_right` is 0–100.
+4. CORS must allow `Authorization` and `If-None-Match` and expose `ETag`, or the 304 caching never happens.
+
+Where things live: `src/pages/kiosk/` (page, flow reducer, screens), `src/utils/kioskSchedule.ts`, `src/utils/kioskStorage.ts`, and `src/hooks/useKiosk*.ts`. Reused components got optional props only: `ReactionPicker` (`selectedType`, `large`), `SurveyReactionRow` (`visibleCount`, `large`) and `ContactConsentField` (`label`, `className`). `getData` gained the same `skipRateLimitGate` option `postData` already had. The A–D pills live in `screens/TriviaScreen.tsx` and are reused for survey multiple-choice questions; the 1–5 buttons are `PointsRow` in `KioskUi.tsx`.
 
 ---
 
@@ -87,7 +100,7 @@ Work on branch `feature/kiosk`. Keep the existing `/:slug` QR flow untouched. Ki
 ### Step 3: Pairing
 - Pairing screen with 6 digit boxes and a "Pair kiosk" button.
 - On success, save `device_token` and `kiosk_id` to `localStorage`. On a revoked-device error, clear them and return to pairing.
-- Show clear messages for a wrong code and an expired code (codes expire after 15 minutes).
+- Show one clear message for a wrong or expired code (the API does not tell them apart).
 
 ### Step 4: Config load and local schedule engine
 - Fetch the published config on load and cache it in `localStorage`, so the kiosk still starts when offline.
@@ -137,18 +150,19 @@ Work on branch `feature/kiosk`. Keep the existing `/:slug` QR flow untouched. Ki
 
 ## 4. Done checklist
 
-Ticked items work in mock mode. Each needs a re-check against the real API.
+Ticked items were built and tested against a local mock that has since been removed. Each needs a re-check against the real API once it is deployed.
 
 - [x] `/kiosk` route works and `/:slug` QR flow is unchanged
-- [x] Pairing, unpair and expired-code handling
+- [x] Pairing (backend API), unpair, wrong/expired-code message, Closed and Not-set-up-yet states
 - [x] Config cached, kiosk starts offline
-- [x] Schedule engine: always, set hours, overnight, random, manual off, business time zone
+- [x] Liveness from `live_windows` + daily `questions` on server time
 - [x] Welcome, Choose, About you, Rate, Trivia, Trivia result, Thank you, Nothing live
-- [x] Idle reset, Thank-you reset, lockout (per item: the answered item is locked for that person; others stay open. Returning to Welcome clears it, so the next customer can start at once)
+- [x] Idle reset, Thank-you reset, lockout after a visit, one answer per item per session
 - [x] Offline queue with no duplicates
-- [x] Heartbeat sending (mock logs it to the console)
+- [x] Heartbeat sending
 - [x] Lint, typecheck and build pass with zero warnings
-- [ ] Switch to the real API (`VITE_APP_KIOSK_MOCK=false`) and re-test every item above
+- [x] Real API only (mock and `VITE_APP_KIOSK_MOCK` removed)
+- [ ] Re-test every item above against the deployed backend
 - [ ] PWA manifest (waiting on the PWA vs native decision)
 
 ## 5. Not in this repo

@@ -1,17 +1,15 @@
 import ExperienceHeader from "../../../components/ExperienceHeader";
-import type { KioskTriviaQuestion } from "../../../api/kiosk";
+import type { KioskQuestion } from "../../../api/kiosk";
 import { KioskButton, KioskScreen } from "../KioskUi";
 
 const LETTERS = "ABCDEF";
 
 type Props = {
-  question: KioskTriviaQuestion | null;
-  failed: boolean; // no question online or in the offline pool
+  question: KioskQuestion; // the day's trivia question, without the answer
   subtitle: string;
-  answer: number | null;
-  onAnswer: (index: number) => void;
+  answer: string | null; // the chosen option text
+  onAnswer: (option: string) => void;
   onSubmit: () => void;
-  onBack: () => void;
 };
 
 // Full-width A–D answer pills.
@@ -50,53 +48,29 @@ export const TriviaAnswerPills = ({
   </div>
 );
 
-const TriviaScreen = ({ question, failed, subtitle, answer, onAnswer, onSubmit, onBack }: Props) => (
-  <KioskScreen>
-    <ExperienceHeader title="Today's trivia" description={subtitle} />
-
-    {question ? (
+// The day's trivia question from the config (multiple choice, one choice).
+// The right answer isn't on the tablet: it comes back with the submission.
+const TriviaScreen = ({ question, subtitle, answer, onAnswer, onSubmit }: Props) => {
+  const index = answer == null ? null : question.options.indexOf(answer);
+  return (
+    <KioskScreen>
+      <ExperienceHeader title="Today's trivia" description={subtitle} />
       <div className="animate-fade-in-up">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          {question.category && (
-            <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[12px] font-semibold">
-              {question.category}
-            </span>
-          )}
-        </div>
         <p id="kiosk-trivia-q" className="font-bold text-[20px] mb-5 required">
-          {question.question}
+          {question.text}
         </p>
         <TriviaAnswerPills
           options={question.options}
-          answer={answer}
-          onAnswer={onAnswer}
+          answer={index}
+          onAnswer={(i) => onAnswer(question.options[i])}
           labelledBy="kiosk-trivia-q"
         />
       </div>
-    ) : failed ? (
-      <div className="survey-card text-center">
-        <p className="font-bold text-[18px] mb-1">Trivia isn't available right now</p>
-        <p className="text-[14px] text-placeholder">Please try again in a moment.</p>
-      </div>
-    ) : (
-      <div aria-busy className="flex flex-col gap-3">
-        <div className="h-7 w-3/4 rounded-full bg-surface-soft animate-pulse mb-2" />
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-[60px] rounded-full bg-surface-soft animate-pulse" />
-        ))}
-      </div>
-    )}
-
-    {failed ? (
-      <KioskButton className="mt-auto" onClick={onBack}>
-        Back
-      </KioskButton>
-    ) : (
-      <KioskButton className="mt-auto" disabled={!question || answer == null} onClick={onSubmit}>
+      <KioskButton className="mt-auto" disabled={answer == null} onClick={onSubmit}>
         Submit answer
       </KioskButton>
-    )}
-  </KioskScreen>
-);
+    </KioskScreen>
+  );
+};
 
 export default TriviaScreen;

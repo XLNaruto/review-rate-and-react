@@ -3,46 +3,55 @@ import Footer from "../../components/Footer";
 import { ChangeTitle } from "../../utils/ChangeTitle";
 import { buildProfilePayload } from "../../api";
 import {
-  KIOSK_MOCK,
+  PREFER_NOT_TO_SAY,
   getKioskConfig,
-  getNextTrivia,
   kioskNow,
+  setKioskClockOffset,
+  type KioskAboutYou,
+  type KioskAnswer,
+  type KioskBlockReason,
   type KioskConfig,
   type KioskDevice,
   type KioskItem,
-  type KioskResponse,
+  type KioskSubmission,
 } from "../../api/kiosk";
 import {
   clearKiosk,
   loadConfig,
+  loadConfigEtag,
   loadDevice,
-  loadLockouts,
-  loadTriviaPool,
+  loadLockout,
   newClientId,
-  rememberTrivia,
   saveConfig,
   saveDevice,
-  saveLockouts,
+  saveLockout,
 } from "../../utils/kioskStorage";
-import { DAY_NAMES, liveItems, nextOpen, zonedTime } from "../../utils/kioskSchedule";
+import { businessDayName, currentQuestions, formatOpening, liveItems, nextOpening } from "../../utils/kioskSchedule";
 import { useKioskTimers } from "../../hooks/useKioskTimers";
 import { useKioskQueue } from "../../hooks/useKioskQueue";
 import { useKioskHeartbeat } from "../../hooks/useKioskHeartbeat";
 import { useKioskHardening } from "../../hooks/useKioskHardening";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus";
-import { flowReducer, initialFlow, itemReactions } from "./kioskFlow";
+import { flowReducer, initialFlow, itemReactions, type Flow } from "./kioskFlow";
 import { KioskScreen } from "./KioskUi";
 import PairingScreen from "./screens/PairingScreen";
 import ClosedScreen from "./screens/ClosedScreen";
+import UnavailableScreen from "./screens/UnavailableScreen";
 import ChooseScreen from "./screens/ChooseScreen";
-import AboutScreen from "./screens/AboutScreen";
+import AboutScreen, { AGE_MAX, AGE_MIN } from "./screens/AboutScreen";
 import RateScreen from "./screens/RateScreen";
+import SurveyScreen from "./screens/SurveyScreen";
 import WelcomeScreen from "./screens/WelcomeScreen";
 import TriviaScreen from "./screens/TriviaScreen";
+import TriviaFunScreen from "./screens/TriviaFunScreen";
 import TriviaResultScreen from "./screens/TriviaResultScreen";
 import ThanksScreen from "./screens/ThanksScreen";
 
 const CONFIG_RETRY_MS = 30_000;
+// Frontend guide §4.5: re-fetch "every few minutes"; an unchanged config is a
+// cheap 304. A closed or unpublished kiosk retries every minute.
+const CONFIG_REFRESH_MS = 5 * 60_000;
+const BLOCKED_RETRY_MS = 60_000;
 
 // Any render error falls back to Welcome instead of a white screen. Keyed on
 // the flow's seq, so the reset that follows mounts a fresh boundary.
@@ -60,54 +69,87 @@ class KioskErrorBoundary extends Component<{ children: ReactNode; onError: () =>
   }
 }
 
-// Locks `itemId` for `seconds` and drops expired locks.
-const withLockout = (lockouts: Record<string, number>, itemId: string, seconds: number) => {
-  const now = Date.now();
-  const next = Object.fromEntries(Object.entries(lockouts).filter(([, until]) => until > now));
-  next[itemId] = now + seconds * 1000;
-  return next;
-};
+// Device clock, for durations (completion_ms). Called from event handlers only.
+const deviceNow = () => Date.now();
 
-// Mock-only: /kiosk?unpair=1 forgets the pairing (strips the flag after).
-const initialDevice = () => {
-  if (KIOSK_MOCK && new URLSearchParams(window.location.search).get("unpair") === "1") {
-    clearKiosk();
-    const url = new URL(window.location.href);
-    url.searchParams.delete("unpair");
-    window.history.replaceState(null, "", url);
+// The "About you" answers of the visit, sent with every answer of it. Only
+// values the config still offers; undefined when nothing was answered.
+const buildAboutYou = (config: KioskConfig, flow: Flow): KioskAboutYou | undefined => {
+  if (!config.about_you.enabled) return undefined;
+  const out: KioskAboutYou = { profile: buildProfilePayload(config.about_you.profile, flow.about) };
+  let any = out.profile.length > 0;
+  for (const b of config.about_you.builtins) {
+    const v = flow.aboutBuiltin[b.key];
+    if (!v) continue;
+    if (b.kind === "number") {
+      if (v === PREFER_NOT_TO_SAY) {
+        if (!b.prefer_not_to_say) continue;
+        out[`${b.key}_prefer_not_to_say`] = true;
+        any = true;
+        continue;
+      }
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < AGE_MIN || n > AGE_MAX) continue;
+      out[b.key] = n;
+    } else if (b.options.some((o) => o.value === v)) {
+      out[b.key] = v;
+    } else continue;
+    any = true;
   }
-  return loadDevice();
+  return any ? out : undefined;
 };
 
 const Kiosk = () => {
   useKioskHardening();
   const { online } = useNetworkStatus();
 
-  const [device, setDevice] = useState<KioskDevice | null>(initialDevice);
-  const [config, setConfig] = useState<KioskConfig | null>(() => (loadDevice() ? loadConfig() : null));
+  const [device, setDevice] = useState<KioskDevice | null>(loadDevice);
+  const [config, setConfig] = useState<KioskConfig | null>(() => {
+    const cached = loadDevice() ? loadConfig() : null;
+    setKioskClockOffset(cached?.clock_offset_ms); // before the first clock reading
+    return cached;
+  });
   const [configFailed, setConfigFailed] = useState(false);
+  // Set from a 403/404 on the config: the server says don't take feedback.
+  const [blocked, setBlocked] = useState<{ reason: KioskBlockReason; code: string } | null>(null);
+  // When the config was last asked for (any outcome), and whether staff
+  // pressed "Check now" on the blocked screen.
+  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [heartbeatSeconds, setHeartbeatSeconds] = useState<number | null>(null);
   const [flow, dispatch] = useReducer(flowReducer, undefined, () => initialFlow());
-  const [lockouts, setLockouts] = useState<Record<string, number>>(loadLockouts);
+  // Device-clock ms until the next visit may start (timers.lockout_seconds).
+  const [lockUntil, setLockUntil] = useState(loadLockout);
   const [clock, setClock] = useState(() => ({ at: kioskNow(), real: Date.now() }));
-  // Ignores trivia replies that arrive after the flow has moved on.
-  const triviaRequest = useRef(0);
+
+  // reset() runs from timers and callbacks; read the latest state from refs.
+  const flowRef = useRef(flow);
+  const configRef = useRef(config);
+  const blockedRef = useRef(blocked);
+  useEffect(() => {
+    flowRef.current = flow;
+    configRef.current = config;
+    blockedRef.current = blocked;
+  });
 
   ChangeTitle("Kiosk");
 
-  // One clock for the schedule (re-evaluated every tick, so items switch on
-  // and off without a reload) and the lockout countdowns.
+  // One clock (server time) for liveness, re-evaluated every tick so items
+  // switch on and off without a reload, plus the lockout countdown.
   useEffect(() => {
     const id = window.setInterval(() => setClock({ at: kioskNow(), real: Date.now() }), 1_000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Back to Welcome for the next customer. Lockouts only stop the same person
-  // re-rating an item ("Rate something else" on Thank you), so they end here:
-  // the next customer can start straight away.
+  // Back to Welcome. A visit that sent an answer is followed by the lockout
+  // pause before the next customer can start (the server doesn't enforce it).
   const reset = useCallback(() => {
-    triviaRequest.current++;
-    saveLockouts({});
-    setLockouts({});
+    const seconds = configRef.current?.timers.lockout_s ?? 0;
+    if (flowRef.current.answered.length && seconds > 0) {
+      const until = Date.now() + seconds * 1000;
+      saveLockout(until);
+      setLockUntil(until);
+    }
     dispatch({ type: "reset" });
   }, []);
 
@@ -115,20 +157,34 @@ const Kiosk = () => {
     clearKiosk();
     setDevice(null);
     setConfig(null);
-    setLockouts({});
-    reset();
-  }, [reset]);
+    setBlocked(null);
+    setLockUntil(0);
+    dispatch({ type: "reset" });
+  }, []);
 
   const refreshConfig = useCallback(
     async (token: string) => {
-      const res = await getKioskConfig(token);
+      const res = await getKioskConfig(token, loadConfigEtag());
+      setLastCheckedAt(Date.now());
       if (res.status === "ok") {
-        saveConfig(res.data);
+        saveConfig(res.data, res.etag);
+        setKioskClockOffset(res.data.clock_offset_ms);
         setConfig(res.data);
         setConfigFailed(false);
-        dispatch({ type: "configChanged", itemIds: res.data.items.slice(0, 5).map((i) => i.item_id) });
+        setBlocked(null);
+        dispatch({ type: "configChanged", itemIds: res.data.items.map((i) => i.item_id) });
+      } else if (res.status === "not_modified") {
+        // 304: the cached config is still current.
+        setConfigFailed(false);
+        setBlocked(null);
       } else if (res.status === "unpaired") {
         unpair();
+      } else if (res.status === "blocked") {
+        setBlocked({ reason: res.reason, code: res.code });
+        // End any visit in progress, but only on the way in: a reset remounts
+        // the screen, which would wipe the blocked screen's own state (open
+        // staff guide, "still waiting" note) on every re-check.
+        if (!blockedRef.current) dispatch({ type: "reset" });
       } else {
         // With a cached config the kiosk keeps running; this only matters on
         // a first start with no cache.
@@ -157,115 +213,154 @@ const Kiosk = () => {
     };
   }, [device, config, configFailed, refreshConfig]);
 
-  const token = device?.device_token ?? null;
-  const { enqueue, pending } = useKioskQueue(token, unpair);
+  // Re-fetch every few minutes, or a minute after the last check while closed
+  // or unpublished (timed from the last check, so "Check now" restarts it and
+  // the blocked screen can count down to it).
+  const isBlocked = !!blocked;
+  const nextCheckAt = isBlocked && lastCheckedAt ? lastCheckedAt + BLOCKED_RETRY_MS : null;
+  useEffect(() => {
+    if (!device) return;
+    const wait = isBlocked
+      ? Math.max(1_000, (lastCheckedAt ?? Date.now()) + BLOCKED_RETRY_MS - Date.now())
+      : CONFIG_REFRESH_MS;
+    const t = window.setTimeout(() => void refreshConfig(device.device_token), wait);
+    return () => window.clearTimeout(t);
+  }, [device, isBlocked, lastCheckedAt, refreshConfig]);
 
+  // "Check now" on the blocked screen.
+  const checkNow = useCallback(async () => {
+    if (!device || checking) return;
+    setChecking(true);
+    await refreshConfig(device.device_token);
+    setChecking(false);
+  }, [device, checking, refreshConfig]);
+
+  const token = device?.device_token ?? null;
+  const { enqueue, sendNow, pending } = useKioskQueue(token, unpair);
+
+  // Heartbeats keep going while the kiosk is closed or not set up.
   useKioskHeartbeat({
-    token: config ? token : null,
-    intervalSeconds: config?.heartbeat_interval_s ?? 60,
-    configVersion: config?.version ?? null,
+    token,
+    intervalSeconds: heartbeatSeconds ?? device?.heartbeat_interval_s ?? 60,
     pending,
-    onNewVersion: () => token && void refreshConfig(token),
+    onReply: (r) => {
+      setKioskClockOffset(r.clock_offset_ms);
+      if (r.heartbeat_interval_s) setHeartbeatSeconds(r.heartbeat_interval_s);
+    },
     onUnpaired: unpair,
   });
 
-  // ---- schedule ------------------------------------------------------------
+  // ---- liveness (server time) ----------------------------------------------
+  const now = clock.at.getTime();
   const tz = config?.business.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const zoned = useMemo(() => zonedTime(clock.at, tz), [clock.at, tz]);
-  const items = useMemo(() => config?.items.slice(0, 5) ?? [], [config]);
-  const live = useMemo(() => liveItems(items, zoned), [items, zoned]);
-  const minuteKey = Math.floor(clock.at.getTime() / 60_000);
-  const nextOpenLabel = useMemo(
-    () => (live.length ? null : nextOpen(items, new Date(minuteKey * 60_000), tz)),
-    [live.length, items, minuteKey, tz],
-  );
-
-  const lockedSeconds = useCallback(
-    (itemId: string) => Math.max(0, Math.ceil(((lockouts[itemId] ?? 0) - clock.real) / 1000)),
-    [lockouts, clock.real],
-  );
+  const items = useMemo(() => config?.items ?? [], [config]);
+  const live = useMemo(() => (config ? liveItems(config, now) : []), [config, now]);
+  const minuteKey = Math.floor(now / 60_000);
+  const nextOpenLabel = useMemo(() => {
+    if (!config || live.length) return null;
+    const at = minuteKey * 60_000;
+    return formatOpening(nextOpening(config, at), new Date(at), tz);
+  }, [config, live.length, minuteKey, tz]);
+  const lockSeconds = Math.max(0, Math.ceil((lockUntil - clock.real) / 1000));
 
   // ---- timers --------------------------------------------------------------
   const secondsLeft = useKioskTimers({
     screenKey: `${flow.screen}:${flow.seq}`,
-    active: !!config && flow.screen !== "welcome",
+    active: !!config && !blocked && flow.screen !== "welcome",
     limitSeconds:
       flow.screen === "thanks" ? (config?.timers.thanks_reset_s ?? 8) : (config?.timers.idle_reset_s ?? 45),
     onExpire: reset,
   });
 
   // ---- flow handlers -------------------------------------------------------
-  const startItem = (item: KioskItem) => {
-    if (item.type !== "TRIVIA") {
-      dispatch({ type: "rate", itemId: item.item_id });
-      return;
-    }
-    dispatch({ type: "trivia", itemId: item.item_id });
-    const req = ++triviaRequest.current;
-    void (async () => {
-      const res = token ? await getNextTrivia(token, item.item_id) : null;
-      if (req !== triviaRequest.current) return;
-      if (res?.status === "ok") {
-        rememberTrivia(res.data);
-        dispatch({ type: "triviaLoaded", question: res.data });
-        return;
-      }
-      if (res?.status === "unpaired") {
-        unpair();
-        return;
-      }
-      // Offline: reuse a recently served question.
-      const pool = loadTriviaPool();
-      if (pool.length) {
-        dispatch({ type: "triviaLoaded", question: pool[Math.floor(Math.random() * pool.length)] });
-      } else {
-        dispatch({ type: "triviaFailed" });
-      }
-    })();
-  };
-
   const openItem = (item: KioskItem) => {
-    // Lockouts are cleared on reset, so they only matter when the same person
-    // picks again from Choose.
-    if (lockedSeconds(item.item_id) > 0) return;
-    const about = config?.about_you;
-    if (about?.enabled && about.prompts.length && !flow.aboutDone) {
-      dispatch({ type: "about", itemId: item.item_id });
+    if (!config || flow.answered.includes(item.item_id)) return;
+    if (item.type === "product" || item.type === "location") {
+      dispatch({ type: "open", screen: "rate", itemId: item.item_id, questionIds: [], shownAt: deviceNow() });
       return;
     }
-    startItem(item);
+    // Survey and trivia: the questions for this business day.
+    const day = currentQuestions(config, item.item_id, now);
+    const ids = (day?.question_ids ?? []).filter((id) => item.questions.some((q) => q.id === id));
+    if (!ids.length) return;
+    dispatch({
+      type: "open",
+      screen: item.type === "survey" ? "survey" : "trivia",
+      itemId: item.item_id,
+      // Trivia asks one question a day.
+      questionIds: item.type === "trivia" ? ids.slice(0, 1) : ids,
+      shownAt: deviceNow(),
+    });
   };
 
-  // Welcome → the item itself when only one is live, otherwise Choose.
-  const start = () => {
-    if (live.length === 1) openItem(live[0]);
-    else if (live.length > 1) dispatch({ type: "choose" });
-  };
-
-
-  const finishAbout = (skip: boolean) => {
-    dispatch({ type: "aboutDone", skip });
-    const item = items.find((i) => i.item_id === flow.itemId);
-    if (item) startItem(item);
+  // One live item opens straight away; several show Choose.
+  const proceed = (answered: string[]) => {
+    const open = live.filter((i) => !answered.includes(i.item_id));
+    if (open.length === 1) openItem(open[0]);
+    else if (open.length > 1) dispatch({ type: "choose" });
     else reset();
   };
 
-  const submit = (extra: Pick<KioskResponse, "reaction" | "intensity" | "consent" | "trivia">) => {
-    if (!config || !device || !flow.itemId) return;
-    enqueue({
-      client_id: newClientId(),
-      kiosk_id: device.kiosk_id,
-      item_id: flow.itemId,
+  const start = () => {
+    if (!config || lockSeconds > 0 || !live.length) return;
+    dispatch({ type: "begin", sessionId: newClientId() });
+    const about = config.about_you;
+    if (about.enabled && (about.builtins.length || about.profile.length)) dispatch({ type: "about" });
+    else proceed([]);
+  };
+
+  const submission = (extra: Partial<KioskSubmission>): KioskSubmission | null => {
+    if (!config || !flow.itemId || !flow.sessionId) return null;
+    return {
+      client_submission_id: newClientId(),
+      session_id: flow.sessionId,
       config_version: config.version,
-      created_at: new Date().toISOString(),
-      profile: buildProfilePayload(config.about_you.prompts, flow.about),
+      item_id: flow.itemId,
+      answered_at: kioskNow().toISOString(), // server time of the tap
+      completion_ms: Math.max(0, deviceNow() - flow.shownAt),
+      about_you: buildAboutYou(config, flow),
       ...extra,
+    };
+  };
+
+  const submitRate = (item: KioskItem) => {
+    const s = submission({
+      reaction: flow.reaction ?? undefined,
+      intensity: item.intensity ? flow.intensity : null,
     });
-    const next = withLockout(lockouts, flow.itemId, config.timers.lockout_s);
-    saveLockouts(next);
-    setLockouts(next);
+    if (!s) return;
+    enqueue(s);
     // Thank-you shows straight away; the queue sends in the background.
     dispatch({ type: "thanks" });
+  };
+
+  const submitSurvey = () => {
+    const answers: KioskAnswer[] = flow.questionIds.flatMap((id) =>
+      flow.answers[id] ? [{ survey_question_id: id, answer: flow.answers[id] }] : [],
+    );
+    const s = submission({ answers });
+    if (!s || !answers.length) return;
+    enqueue(s);
+    dispatch({ type: "thanks" });
+  };
+
+  // Trivia goes online: the result screen needs the server's reply.
+  const submitTrivia = () => {
+    const qid = flow.questionIds[0];
+    if (!qid || flow.triviaAnswer == null) return;
+    const s = submission({
+      answers: [{ survey_question_id: qid, answer: { type: "multiple_choice", selected: [flow.triviaAnswer] } }],
+      fun_reaction: flow.funReaction,
+      fun_intensity: flow.funReaction ? flow.funIntensity : null,
+    });
+    if (!s) return;
+    const itemId = s.item_id;
+    dispatch({ type: "triviaSending" });
+    void sendNow(s).then((r) => {
+      const result =
+        r && r.status !== "rejected" ? (r.trivia.find((t) => t.survey_question_id === qid) ?? r.trivia[0] ?? null) : null;
+      dispatch({ type: "triviaDone", itemId, result });
+    });
   };
 
   // ---- render --------------------------------------------------------------
@@ -273,7 +368,6 @@ const Kiosk = () => {
     if (!device) {
       return (
         <PairingScreen
-          mock={KIOSK_MOCK}
           onPaired={(d) => {
             saveDevice(d);
             setConfigFailed(false);
@@ -282,6 +376,24 @@ const Kiosk = () => {
         />
       );
     }
+
+    if (blocked)
+      return (
+        <UnavailableScreen
+          reason={blocked.reason}
+          code={blocked.code}
+          config={config}
+          kioskName={config?.kiosk.name || device.kiosk_name || null}
+          online={online}
+          now={clock.real}
+          lastCheckedAt={lastCheckedAt}
+          nextCheckAt={nextCheckAt}
+          retryMs={BLOCKED_RETRY_MS}
+          checking={checking}
+          onCheckNow={() => void checkNow()}
+          onUnpair={unpair}
+        />
+      );
 
     if (!config) {
       return (
@@ -300,91 +412,108 @@ const Kiosk = () => {
     }
 
     const item = items.find((i) => i.item_id === flow.itemId) ?? null;
-    const needsItem = flow.screen === "about" || flow.screen === "rate" || flow.screen === "trivia" || flow.screen === "triviaResult";
+    const needsItem = ["rate", "survey", "trivia", "triviaFun", "triviaResult"].includes(flow.screen);
 
     if ((flow.screen === "welcome" || flow.screen === "choose") && !live.length) {
       return <ClosedScreen config={config} nextOpen={nextOpenLabel} />;
     }
     if (flow.screen === "welcome" || (needsItem && !item)) {
-      return <WelcomeScreen config={config} onStart={start} />;
+      return <WelcomeScreen config={config} lockSeconds={lockSeconds} onStart={start} />;
     }
 
+    const day = item ? currentQuestions(config, item.item_id, now) : null;
+    const subtitle = [day ? businessDayName(day.business_date) : null, config.kiosk.name].filter(Boolean).join(" · ");
+    const questions = item
+      ? flow.questionIds.flatMap((id) => item.questions.filter((q) => q.id === id))
+      : [];
+
     switch (flow.screen) {
-      case "choose":
-        return <ChooseScreen items={live} lockedSeconds={lockedSeconds} onPick={openItem} />;
       case "about":
         return (
           <AboutScreen
-            prompts={config.about_you.prompts}
+            about={config.about_you}
             values={flow.about}
+            builtinValues={flow.aboutBuiltin}
             onChange={(fieldId, optionId) => dispatch({ type: "aboutAnswer", fieldId, optionId })}
-            onNext={() => finishAbout(false)}
-            onSkip={() => finishAbout(true)}
+            onBuiltin={(key, value) => dispatch({ type: "aboutBuiltin", key, value })}
+            onNext={() => proceed(flow.answered)}
+            onSkip={() => {
+              dispatch({ type: "aboutSkip" });
+              proceed(flow.answered);
+            }}
           />
         );
+      case "choose":
+        return <ChooseScreen items={live} answered={flow.answered} onPick={openItem} />;
       case "rate":
         return (
           <RateScreen
             item={item!}
             config={config}
-            value={{ reaction: flow.reaction, intensity: flow.intensity, consent: flow.consent }}
+            value={{ reaction: flow.reaction, intensity: flow.intensity }}
             onChange={(v) => dispatch({ type: "rateChange", ...v })}
-            onSubmit={() =>
-              submit({ reaction: flow.reaction, intensity: item!.intensity ? flow.intensity : null, consent: flow.consent })
-            }
+            onSubmit={() => submitRate(item!)}
+          />
+        );
+      case "survey":
+        return (
+          <SurveyScreen
+            item={item!}
+            questions={questions}
+            step={flow.step}
+            answers={flow.answers}
+            reactions={itemReactions(config.reactions, null)}
+            subtitle={subtitle}
+            onAnswer={(questionId, value) => dispatch({ type: "surveyAnswer", questionId, value })}
+            onStep={(step) => dispatch({ type: "surveyStep", step })}
+            onSubmit={submitSurvey}
           />
         );
       case "trivia":
+        if (!questions[0]) return null;
         return (
           <TriviaScreen
-            question={flow.trivia}
-            failed={flow.triviaFailed}
-            subtitle={`${DAY_NAMES[zoned.day]} · ${config.kiosk.name}`}
+            question={questions[0]}
+            subtitle={subtitle}
             answer={flow.triviaAnswer}
-            onAnswer={(index) => dispatch({ type: "triviaAnswer", index })}
-            onSubmit={() => dispatch({ type: "triviaSubmit" })}
-            onBack={reset}
-          />
-        );
-      case "triviaResult": {
-        const q = flow.trivia;
-        if (!q || flow.triviaAnswer == null) return null;
-        return (
-          <TriviaResultScreen
-            question={q}
-            answer={flow.triviaAnswer}
-            settings={config.trivia}
-            funReactions={itemReactions(config.reactions, item!.reactions)}
-            funReaction={flow.reaction}
-            onFunReaction={(reaction) => dispatch({ type: "rateChange", reaction, intensity: null, consent: false })}
+            onAnswer={(option) => dispatch({ type: "triviaAnswer", option })}
             onSubmit={() =>
-              submit({
-                reaction: flow.reaction,
-                intensity: null,
-                consent: false,
-                trivia: {
-                  question_id: q.question_id,
-                  answer_index: flow.triviaAnswer!,
-                  correct: flow.triviaAnswer === q.correct_index,
-                },
-              })
+              item!.trivia?.ask_fun_rating && config.reactions.length
+                ? dispatch({ type: "triviaFun" })
+                : submitTrivia()
             }
           />
         );
-      }
+      case "triviaFun":
+        return (
+          <TriviaFunScreen
+            reactions={itemReactions(config.reactions, null)}
+            reaction={flow.funReaction}
+            intensity={flow.funIntensity}
+            onChange={(reaction, intensity) => dispatch({ type: "funChange", reaction, intensity })}
+            onSubmit={submitTrivia}
+          />
+        );
+      case "triviaResult":
+        return (
+          <TriviaResultScreen
+            status={flow.triviaStatus ?? "sending"}
+            result={flow.triviaResult}
+            onDone={() => dispatch({ type: "thanks" })}
+          />
+        );
       case "thanks":
         return (
           <ThanksScreen
             businessName={config.business.name}
             secondsLeft={secondsLeft}
-            canRateAnother={live.length > 1}
-            onRateAnother={() => dispatch({ type: "choose" })}
+            canRateAnother={live.some((i) => !flow.answered.includes(i.item_id))}
+            onRateAnother={() => proceed(flow.answered)}
             onDone={reset}
           />
         );
     }
   };
-
   return (
     <div className="h-dvh flex flex-col bg-white overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar">

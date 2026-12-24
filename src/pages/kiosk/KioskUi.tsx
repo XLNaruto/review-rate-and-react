@@ -37,7 +37,7 @@ export const KioskButton = ({
 );
 
 // Logo + business name, as on the QR review page.
-export const BusinessBlock = ({ logo, name }: { logo: string; name: string }) => (
+export const BusinessBlock = ({ logo, name }: { logo: string | null; name: string }) => (
   <div className="mb-5 animate-fade-in-up [animation-delay:80ms]">
     <h5 className="text-center text-muted-dark text-[14px] mb-2">Business</h5>
     {logo ? (
@@ -77,5 +77,33 @@ export const ItemTile = ({
     ) : (
       item.icon
     )}
+  </div>
+);
+
+// 1–5 points as large buttons (survey rating_1_5, trivia "how fun").
+export const PointsRow = ({
+  value,
+  onChange,
+  labelledBy,
+}: {
+  value: number | null;
+  onChange: (v: number) => void;
+  labelledBy: string;
+}) => (
+  <div role="radiogroup" aria-labelledby={labelledBy} className="flex gap-2 justify-between">
+    {[1, 2, 3, 4, 5].map((n) => (
+      <button
+        key={n}
+        type="button"
+        role="radio"
+        aria-checked={value === n}
+        onClick={() => onChange(n)}
+        className={`flex-1 h-14 rounded-2xl border-[1.5px] text-[18px] font-bold cursor-pointer transition-colors active:scale-95 ${
+          value === n ? "bg-black border-black text-white" : "bg-white border-border-soft hover:border-black"
+        }`}
+      >
+        {n}
+      </button>
+    ))}
   </div>
 );

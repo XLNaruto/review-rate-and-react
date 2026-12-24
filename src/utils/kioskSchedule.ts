@@ -1,8 +1,9 @@
-// Kiosk schedule engine — pure functions, no React. Ported from isLive /
-// liveAt / nextOpen in kios/Rate + React Kiosk Prototype. Every evaluation
-// happens in the BUSINESS time zone from the config, never the tablet's.
+// Kiosk liveness — pure functions, no React. The server sends the schedule as
+// absolute live_windows and per-day questions (frontend guide §4.5); the
+// tablet only compares them with server-now. Times shown to people use the
+// kiosk's time zone, never the tablet's.
 
-import type { KioskItem, KioskSchedule } from "../api/kiosk";
+import type { KioskConfig, KioskDayQuestions, KioskItem } from "../api/kiosk";
 
 export type ZonedTime = {
   day: number; // 0 = Sunday
@@ -70,80 +71,57 @@ export const zonedTime = (date: Date, timeZone: string): ZonedTime => {
   };
 };
 
-// FNV-1a — a tiny stable hash so every kiosk derives the same random window
-// from the same server seed and date.
-const hash = (s: string) => {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-};
-
-// A 2-hour window that starts between 9 AM and 2 PM, so it always ends by 4 PM.
-export const randomWindow = (
-  schedule: Extract<KioskSchedule, { mode: "random" }>,
-  dateKey: string,
-): { from: number; to: number } => {
-  const fixed = schedule.windows?.[dateKey];
-  if (fixed) return fixed;
-  const from = 9 + (hash(`${schedule.seed}:${dateKey}`) % 6);
-  return { from, to: from + 2 };
-};
-
-export const isLive = (item: KioskItem, at: ZonedTime): boolean => {
-  if (item.manual_override === "off") return false;
-  if (item.manual_override === "on") return true;
-
-  const s = item.schedule;
-  if (s.mode === "always") return true;
-
-  if (s.mode === "random") {
-    const w = randomWindow(s, at.dateKey);
-    return s.days.includes(at.day) && at.hour >= w.from && at.hour < w.to;
-  }
-
-  // Overnight (from >= to): live from `from` on a listed day until `to` the
-  // next morning. 6 → 6 is the full business day.
-  if (s.from >= s.to) {
-    const prevDay = (at.day + 6) % 7;
-    return (
-      (at.hour >= s.from && s.days.includes(at.day)) ||
-      (at.hour < s.to && s.days.includes(prevDay))
-    );
-  }
-  return s.days.includes(at.day) && at.hour >= s.from && at.hour < s.to;
-};
-
-export const liveItems = (items: KioskItem[], at: ZonedTime) =>
-  items.filter((x) => isLive(x, at));
-
 export const formatHour = (h: number) => {
   const hh = ((h % 24) + 24) % 24;
   return `${hh % 12 || 12} ${hh < 12 ? "AM" : "PM"}`;
 };
 
-// When does something next go live? Steps hour by hour (on the business
-// clock's hour boundaries) for up to a week. Returns e.g. "Monday, 6 AM", or
-// null when nothing is scheduled at all (every item off).
-export const nextOpen = (
-  items: KioskItem[],
-  now: Date,
-  timeZone: string,
-): string | null => {
-  const z = zonedTime(now, timeZone);
-  const minuteMs = 60_000;
-  // Top of the next business-clock hour.
-  const first =
-    now.getTime() - (now.getTime() % minuteMs) + (60 - z.minute) * minuteMs;
-  for (let k = 0; k < 24 * 7 + 1; k++) {
-    const t = new Date(first + k * 60 * minuteMs);
-    const zt = zonedTime(t, timeZone);
-    if (liveItems(items, zt).length) {
-      const today = zt.dateKey === z.dateKey;
-      return `${today ? "Today" : DAY_NAMES[zt.day]}, ${formatHour(zt.hour)}`;
-    }
+// The day questions a survey or trivia item asks right now: the entry with
+// start ≤ now < end. Null means the item asks nothing at the moment.
+export const currentQuestions = (config: KioskConfig, itemId: string, now: number): KioskDayQuestions | null =>
+  config.questions.find((q) => q.item_id === itemId && q.start <= now && now < q.end && q.question_ids.length) ??
+  null;
+
+// Live = server-now inside one of the item's live_windows. A survey or trivia
+// item also needs that day's questions, or there is nothing to ask.
+export const isLive = (config: KioskConfig, item: KioskItem, now: number): boolean => {
+  const windows = config.live_windows[item.item_id] ?? [];
+  if (!windows.some((w) => w.start <= now && now < w.end)) return false;
+  if (item.type === "survey" || item.type === "trivia") {
+    const day = currentQuestions(config, item.item_id, now);
+    return !!day && day.question_ids.some((id) => item.questions.some((q) => q.id === id));
   }
-  return null;
+  return true;
+};
+
+export const liveItems = (config: KioskConfig, now: number) => config.items.filter((x) => isLive(config, x, now));
+
+// When does something next go live? The earliest window start after now from
+// the cached config, else the server's next_opening_at.
+export const nextOpening = (config: KioskConfig, now: number): string | null => {
+  const ids = new Set(config.items.map((i) => i.item_id));
+  let next = Infinity;
+  for (const [id, windows] of Object.entries(config.live_windows)) {
+    if (!ids.has(id)) continue;
+    for (const w of windows) if (w.start > now && w.start < next) next = w.start;
+  }
+  return Number.isFinite(next) ? new Date(next).toISOString() : config.next_opening_at;
+};
+
+// "Monday" for a YYYY-MM-DD business date (the API labels business days; the
+// device clock never decides which day it is).
+export const businessDayName = (date: string): string | null => {
+  const t = Date.parse(`${date}T12:00:00Z`);
+  return Number.isNaN(t) ? null : DAY_NAMES[new Date(t).getUTCDay()];
+};
+
+// The server's next_opening_at, as "Today, 6 AM" / "Monday, 6 AM" in the
+// business zone. Null when it's missing or already past.
+export const formatOpening = (iso: string | null, now: Date, timeZone: string): string | null => {
+  const t = iso ? new Date(iso) : null;
+  if (!t || Number.isNaN(t.getTime()) || t.getTime() <= now.getTime()) return null;
+  const at = zonedTime(t, timeZone);
+  const today = at.dateKey === zonedTime(now, timeZone).dateKey;
+  const time = at.minute ? `${at.hour % 12 || 12}:${String(at.minute).padStart(2, "0")} ${at.hour < 12 ? "AM" : "PM"}` : formatHour(at.hour);
+  return `${today ? "Today" : DAY_NAMES[at.day]}, ${time}`;
 };
