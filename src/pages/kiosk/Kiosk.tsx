@@ -246,6 +246,11 @@ const Kiosk = () => {
     onReply: (r) => {
       setKioskClockOffset(r.clock_offset_ms);
       if (r.heartbeat_interval_s) setHeartbeatSeconds(r.heartbeat_interval_s);
+      // A newer published config (items, reactions, timers…): load it now
+      // instead of waiting for the 5-minute refresh.
+      const current = configRef.current?.version;
+      if (device && r.config_version != null && (current == null || r.config_version > current))
+        void refreshConfig(device.device_token);
     },
     onUnpaired: unpair,
   });
@@ -418,7 +423,7 @@ const Kiosk = () => {
       return <ClosedScreen config={config} nextOpen={nextOpenLabel} />;
     }
     if (flow.screen === "welcome" || (needsItem && !item)) {
-      return <WelcomeScreen config={config} lockSeconds={lockSeconds} onStart={start} />;
+      return <WelcomeScreen config={config} live={live} lockSeconds={lockSeconds} onStart={start} />;
     }
 
     const day = item ? currentQuestions(config, item.item_id, now) : null;
@@ -462,7 +467,7 @@ const Kiosk = () => {
             questions={questions}
             step={flow.step}
             answers={flow.answers}
-            reactions={itemReactions(config.reactions, null)}
+            reactions={itemReactions(config.reactions, item!.reaction_ids)}
             subtitle={subtitle}
             onAnswer={(questionId, value) => dispatch({ type: "surveyAnswer", questionId, value })}
             onStep={(step) => dispatch({ type: "surveyStep", step })}
@@ -487,7 +492,7 @@ const Kiosk = () => {
       case "triviaFun":
         return (
           <TriviaFunScreen
-            reactions={itemReactions(config.reactions, null)}
+            reactions={itemReactions(config.reactions, item?.reaction_ids ?? null)}
             reaction={flow.funReaction}
             intensity={flow.funIntensity}
             onChange={(reaction, intensity) => dispatch({ type: "funChange", reaction, intensity })}

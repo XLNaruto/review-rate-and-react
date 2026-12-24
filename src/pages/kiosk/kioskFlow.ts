@@ -184,3 +184,27 @@ export const canSubmitRate = (item: KioskItem, v: { reaction: string | null; int
 
 export const isAnswered = (v: KioskAnswerValue | undefined) =>
   !!v && (v.type === "multiple_choice" ? v.selected.length > 0 : v.value != null && v.value !== "");
+
+// The reactions a customer can actually give right now, for the Welcome
+// preview: each live item's reaction_ids, in item (slot) order, without
+// repeats. A survey counts only when it has a reaction question, and trivia
+// only when it asks the "how fun" rating, since otherwise no reactions are
+// shown for them.
+export const liveReactions = (all: ScanQrReaction[], live: KioskItem[]): ScanQrReaction[] => {
+  const seen = new Set<string>();
+  const out: ScanQrReaction[] = [];
+  for (const item of live) {
+    const shows =
+      item.type === "product" ||
+      item.type === "location" ||
+      (item.type === "survey" && item.questions.some((q) => q.type === "reaction")) ||
+      (item.type === "trivia" && !!item.trivia?.ask_fun_rating);
+    if (!shows) continue;
+    for (const r of itemReactions(all, item.reaction_ids)) {
+      if (seen.has(r.reaction_id)) continue;
+      seen.add(r.reaction_id);
+      out.push({ ...r, display_order: out.length });
+    }
+  }
+  return out;
+};

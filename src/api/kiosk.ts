@@ -177,6 +177,8 @@ export type KioskDevice = {
 export type KioskHeartbeatReply = {
   clock_offset_ms: number | null;
   heartbeat_interval_s: number | null;
+  // The latest published config version; higher than ours means re-fetch.
+  config_version: number | null;
 };
 
 // "closed": KIOSK_DISABLED / VENDOR_SUSPENDED. "not_published": KIOSK_NOT_PUBLISHED.
@@ -547,6 +549,10 @@ export const sendKioskHeartbeat = async (
     data: {
       clock_offset_ms: offsetFrom(data?.server_time, Date.now()),
       heartbeat_interval_s: typeof data?.heartbeat_interval_seconds === "number" ? data.heartbeat_interval_seconds : null,
+      // The backend doc doesn't name the field yet; accept the likely names.
+      config_version: [data?.config_version, data?.version, data?.latest_config_version].find(
+        (v): v is number => typeof v === "number" && Number.isFinite(v),
+      ) ?? null,
     },
   };
 };
