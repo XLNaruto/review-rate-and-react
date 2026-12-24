@@ -1,0 +1,333 @@
+# Review Panel API Spec (kiosk, QR and survey links)
+
+**For:** the backend/API developer building the public API that the review panel (`review-rate-and-react`) calls.
+**Source documents:** `Voltava - Rate + React Kiosk Mockups 2 (1).pdf` (kiosk screens 1–8), `Rate_React_Kiosk_and_Vendor_Setup (1).pdf` (pages 1–4, 15–18), and `KIOSK_DEVELOPMENT.md` in this folder.
+**Frontend contract:** `src/api/index.ts` (QR and survey) and `src/api/kiosk.ts` (kiosk). Field names in this doc match those files. If you need to rename something, tell the frontend team first.
+
+---
+
+## 1. Scope
+
+The review panel is the **public, anonymous** page that people answer on. It has three entry points:
+
+| Entry point | Who uses it | Status |
+|---|---|---|
+| `/:slug`, a QR poster (business, product or survey QR) | Customers and employees | API **live**, see §3 |
+| `/kiosk`, a paired tablet at one location | Customers and employees on site | API **to build**, see §4 (the frontend runs on a mock today) |
+| A link sent by email, text, Outlook or Teams (distribution lists) | Employees and customers on a list | API **to build**, see §5 |
+
+All three feed **one record**. The same question answered on a kiosk, a QR code or a Teams post must add up to one total that can still be split by channel and location (setup PDF p.16, mockups screen 8).
+
+### Not in this API
+
+- **No employee login, account or role.** An "employee survey" is an ordinary `SURVEY` that staff answer. The documents require it to stay anonymous ("anonymous, with no app or login").
+- **No personal identifier** may be stored with a response. Employees are only grouped through the optional *About you* answers (employment type, department, shift).
+- Vendor-panel APIs (Survey Manager, Schedule, Kiosks, Trivia Bank, Distribution Lists, results) are a separate spec for `app-rate-and-react`. This doc only lists what they must produce for the review panel to read.
+
+---
+
+## 2. Conventions (same as the live API)
+
+| Item | Rule |
+|---|---|
+| Base URL | `VITE_APP_API_URL`, paths below are relative (e.g. `public/scan-qr/{slug}`) |
+| App auth header | `x-authorization: <VITE_APP_API_TOKEN>` on every call |
+| Kiosk auth header | `x-device-token: <device_token>` on every kiosk call after pairing |
+| Content type | `application/json` |
+| Success | `200`/`201` with the object, either bare or wrapped in `{ "data": … }` (the frontend accepts both) |
+| Error body | `{ "error": "CODE", "message": "Human text", "details": { … } }` |
+| Rate limit | `429` with header `x-ratelimit-reset` (seconds) or `Retry-After` |
+| Times | ISO 8601 with offset. Schedules are evaluated in the **business time zone** (`business.timezone`, IANA name) |
+
+The frontend branches on the `error` code, not on the message text. Keep codes stable.
+
+---
+
+## 3. Existing QR and survey endpoints (keep, extend)
+
+These are live and used by `/:slug`. **Do not break them.** The additions in §3.4 are needed for the employee survey and the combined results.
+
+### 3.1 `GET public/scan-qr/{slug}`
+
+Returns the page config for a QR. Each successful call counts as one "open" for the completion rate.
+
+| Status | Meaning |
+|---|---|
+| 200 | Page payload (below) |
+| 404 | Unknown or expired slug |
+| 403 | Valid slug but closed: `SCAN_NOT_ACCEPTING`, `SURVEY_NOT_OPEN_YET`, `SURVEY_CLOSED` (`details.opens_at` / `details.closes_at`) |
+| 429 | Rate limited |
+
+Payload fields the frontend reads today:
+
+```jsonc
+{
+  "kind": "business_qr | product_qr | survey | survey_qr",
+  "qr_code_id": "uuid",
+  "survey_id": "uuid",                 // survey QRs
+  "location_name": "A2 Lobby",
+  "is_product": true,                  // business QR offers services, see 3.2
+  "vendor":  { "business_name", "logo_url", "business_url", "business_link", "about_business", "social_links" },
+  "product": { … },                    // product QR
+  "survey": {
+    "id": "uuid",
+    "title": "Employee survey",        // shown to the public, never `name`
+    "reaction_on_all_questions": true,
+    "question_day": "2026-12-21",      // set = cadence survey: only today's question is returned
+    "questions": [
+      { "id": "uuid", "type": "reaction | rating_1_5 | open_text | multiple_choice", "text": "My opinion seems to count at work", "options": [] }
+    ]
+  },
+  "reactions": [ { "reaction_id", "type", "label", "media_url", "background_color", "display_order" } ],
+  "profile_prompts": [ { "field_id", "label", "mode": "optional|required", "options": [ { "id", "label" } ] } ],
+  "user_info_modes": { "email_mode", "age_mode", "gender_mode", "postal_code_mode", "ethnicity_mode", "race_mode", "description_mode", "visit_type_mode", "budget_mode" },
+  "about_you": { "options": { "gender": [], "ethnicity": [], "visit_type": [], "budget": [] } }
+}
+```
+
+### 3.2 `GET public/scan-qr/{slug}/products?limit=&offset=`
+Returns `{ count, limit, offset, data: [ { product_id, name, image } ] }`.
+
+### 3.3 `GET public/ethnicity`, `GET public/race`
+Category trees for the Race & Ethnicity picker.
+
+### 3.4 `POST public/reviews`
+
+Saves one QR or survey response. Body (from `src/api/index.ts`):
+
+```jsonc
+// business / product QR
+{ "kind": "business_qr|product_qr", "qr_code_id", "rating", "reaction", "description?", "email?", "gender?",
+  "age?", "age_prefer_not_to_say?", "postal_code?", "product_ids?", "ethnicity?", "race_and_ethnicity?",
+  "profile?": [ { "field_id", "option_id" } ], "visit_type?", "budget_band?", "contact_consent?" }
+
+// survey
+{ "kind": "survey", "survey_id", "completion_ms?", …same optional "about you" fields…,
+  "answers": [ {
+      "survey_question_id": "uuid",
+      "rating": 4, "reaction": "agree",
+      "answer": { "type": "reaction", "value": "agree" }   // or rating_1_5 / open_text / multiple_choice
+  } ] }
+```
+
+**Additions needed for this feature:**
+
+| Field | Type | Why |
+|---|---|---|
+| `channel` | `"qr" \| "email" \| "text" \| "outlook" \| "teams"` | Split the combined result by channel (p.16). Default `qr` when absent, so old clients keep working |
+| `send_id` | string, optional | The distribution-list send that produced the link (§5). Never a person id |
+
+Error codes the frontend already handles (keep them):
+
+| Code | Frontend reaction |
+|---|---|
+| `VALIDATION_ERROR` | Toast "check your answers" |
+| `REVIEW_PII_REQUIRED` (`details.field`) | Inline error on that field |
+| `REVIEW_DESCRIPTION_REQUIRED` | Inline error |
+| `REVIEW_PROFILE_REQUIRED`, `REVIEW_PROFILE_OPTION_INVALID` (`details.field_id`) | Inline error on the About-you field |
+| `REVIEW_ANSWER_REACTION_REQUIRED` | Inline error on the question |
+| `REVIEW_ANSWER_TYPE_MISMATCH`, `REVIEW_ANSWER_OPTION_INVALID`, `REVIEW_ANSWER_QUESTION_MISMATCH`, `REVIEW_ANSWER_DUPLICATE`, `QR_TYPE_MISMATCH`, `QR_PRODUCT_MISSING` | "This page changed, reload" |
+| `REACTION_NOT_AVAILABLE` | Re-pick a reaction |
+| `SURVEY_QUESTION_NOT_TODAY` | Re-fetch today's question (cadence surveys) |
+| `QR_NOT_FOUND`, `SURVEY_NOT_FOUND` | Not-found screen |
+| `SURVEY_NOT_OPEN_YET`, `SURVEY_CLOSED`, `VENDOR_NOT_ACCEPTING`, `VENDOR_SUBSCRIPTION_LOCKED`, `SCAN_NOT_ACCEPTING` | Closed screen (uses `message`, `details`) |
+| `429` | Inline "already sent feedback recently" |
+
+---
+
+## 4. Kiosk endpoints (new)
+
+> **Superseded.** The backend built the kiosk API differently from this proposal: `kiosk/*` paths (not `public/kiosk/*`), `Authorization: Kiosk <device_token>`, `POST kiosk/submissions` instead of `responses`, trivia questions in the config with the result in the submission reply (no `trivia/next`), and `live_windows` + `questions` instead of item schedules. See `KIOSK_TABLET_API.md`, the backend's frontend guide §4, and `KIOSK_DEVELOPMENT.md` §2a. The rest of this section is kept for history only.
+
+The frontend already calls these through `src/api/kiosk.ts`, with `VITE_APP_KIOSK_MOCK=false`. Sample data is in `src/api/kioskMock.ts`. All paths are under `public/kiosk/`.
+
+### 4.1 `POST public/kiosk/pair`
+
+The tablet enters the 6-digit code that the vendor created in *Kiosks › Add Kiosk*. Codes expire after **15 minutes** and work **once**.
+
+Request: `{ "code": "482916" }`
+Response 200: `{ "device_token": "opaque-secret", "kiosk_id": "uuid" }`
+
+| Error | When |
+|---|---|
+| `404`/`422` `PAIR_CODE_INVALID` | Wrong code |
+| `410` `PAIR_CODE_EXPIRED` | Older than 15 min, or already used |
+| `429` | Too many tries (brute-force guard: limit per IP) |
+
+The token is long-lived and revocable by the vendor. Store it hashed.
+
+### 4.2 `GET public/kiosk/config` (device token)
+
+Returns the **published** config for this kiosk. The tablet caches it and runs schedules on its own, so a schedule change must not need a republish.
+
+```jsonc
+{
+  "version": 12,                                   // bump on every publish or schedule change
+  "business": { "name": "Voltava", "logo_url": "…", "timezone": "America/Chicago" },
+  "kiosk":    { "kiosk_id": "uuid", "name": "A1 Cafeteria", "location": "Main plant" },
+  "welcome":  { "headline": "Tell us about your experience", "line": "Tap Start to leave feedback. It's anonymous, with no app or login.", "button_label": "Start survey" },
+  "items": [                                       // vendor slot order, max 5
+    {
+      "item_id": "uuid",
+      "type": "PRODUCT | SERVICE | SPACE | SURVEY | TRIVIA",
+      "icon": "💬", "image_url": null,
+      "title": "Employee survey", "subtitle": "This week's question",
+      "question": "My opinion seems to count at work",   // for SURVEY: the question live for this period, see 4.7
+      "reactions": ["agree","somewhat_agree","unsure","disagree","frustrated"],  // 2–6 reaction types
+      "intensity": true,                           // ask +1…+5
+      "manual_override": null,                     // "on" | "off" | null
+      "schedule": { "mode": "window", "days": [1,3,5], "from": 6, "to": 6 }
+    }
+  ],
+  "reactions": [ /* full ScanQrReaction objects for every type used above */ ],
+  "timers":    { "thanks_reset_s": 8, "idle_reset_s": 45, "lockout_s": 20 },
+  "about_you": { "enabled": true, "prompts": [ /* ProfilePrompt, same shape as scan-qr profile_prompts */ ] },
+  "trivia":    { "order": "random|fixed", "show_answer": true, "show_fun_fact": true, "show_percent": true, "ask_fun_rating": true },
+  "consent":   { "required": true, "text": "I acknowledge the sharing of my personal information…" },
+  "heartbeat_interval_s": 60
+}
+```
+
+Schedule modes. Hours are 0–23 in the business time zone, and `from >= to` means the window runs overnight (6 → 6 = 6 AM until 6 AM next day):
+
+```jsonc
+{ "mode": "always" }
+{ "mode": "window", "days": [0-6], "from": 6, "to": 18 }
+{ "mode": "random", "days": [0-6], "seed": 42, "windows": { "2026-12-22": { "from": 11, "to": 13 } } }
+```
+
+For `random`, the server must send `seed`, or better, the `windows` for the next ~7 days, so **every kiosk agrees** on the same 2-hour slot (9 AM–4 PM).
+
+### 4.3 `GET public/kiosk/trivia/next?item_id=` (device token)
+
+The server applies the bank order: "random, no repeat" or fixed.
+
+```jsonc
+{ "question_id": "uuid", "question": "How many states are in the USA?", "category": "Geography",
+  "options": ["48","50","51","52"], "correct_index": 1,
+  "fun_fact": "Hawaii became the 50th state in 1959.", "percent_correct": 71 }
+```
+
+`correct_index` is included so the result screen works offline. Trivia is not scored per person.
+
+### 4.4 `POST public/kiosk/responses` (device token)
+
+The kiosk queues responses offline and sends them in batches (up to 20 per call).
+
+```jsonc
+{ "responses": [ {
+    "client_id": "uuid-from-device",     // idempotency key
+    "kiosk_id": "uuid",
+    "item_id": "uuid",
+    "config_version": 12,
+    "created_at": "2026-12-22T07:14:03-06:00",   // device time of the tap, not arrival time
+    "reaction": "agree", "intensity": 4,
+    "consent": true,
+    "profile": [ { "field_id": "department", "option_id": "prod" } ],
+    "trivia": { "question_id": "uuid", "answer_index": 1, "correct": true }   // TRIVIA items only
+} ] }
+```
+
+Response 200: `{ "accepted": ["client_id", …] }`
+
+Rules:
+- **Idempotent:** a `client_id` that is already stored still counts as accepted. A retry never creates a duplicate.
+- A bad item in the batch must not reject the whole batch. Leave it out of `accepted` and log it.
+- Save with `channel = "kiosk"` and the kiosk's location, into the **same results store as `public/reviews`**, so totals combine.
+- Accept a stale `config_version` (an offline tablet may lag behind) as long as the item still exists.
+
+### 4.5 `POST public/kiosk/heartbeat` (device token)
+
+```jsonc
+// request
+{ "online": true, "battery_level": 0.82, "charging": false, "app_version": "1.4.0", "config_version": 12, "queue_pending": 0 }
+// response
+{ "config_version": 13 }   // higher than the kiosk's → it re-fetches /config
+```
+
+The vendor panel uses this for "Online / Offline 42 min" and the offline email alert.
+
+### 4.6 Kiosk error codes
+
+| HTTP / code | Kiosk does |
+|---|---|
+| `401`/`410`, `KIOSK_UNPAIRED`, `KIOSK_REVOKED` | Forgets the token and shows the pairing screen |
+| `429` | Backs off and retries quietly (no full-page block on a tablet) |
+| `5xx` / network | Keeps the queue and retries later |
+
+### 4.7 Survey rotation (the employee survey case)
+
+From the mockups: Q1 runs Mon, Wed and Fri, then Q2 the next week, and the cycle repeats after Q5. The day runs 6 AM to 6 AM.
+
+- The **server decides** which question is live for a period. `items[].question` always carries the current one, and the server bumps `version` when the week rolls over, so the heartbeat triggers a re-fetch.
+- Store each kiosk response against the **survey question id** live at `created_at`, not just the item. Results are per question.
+- Use the same rotation logic as cadence surveys on QR (`question_day` / `SURVEY_QUESTION_NOT_TODAY`), so the kiosk, QR and links always show the same question on the same day.
+
+> Frontend note: `KioskResponse` has no `survey_question_id` today. Either resolve it server-side from `item_id` + `created_at`, or add the field to the config item and the response. Agree which one before building.
+
+---
+
+## 5. Distribution-list links (new, proposed)
+
+Lists send the same question by email, text, Outlook or Teams (setup PDF p.15). The person taps the link and lands on the review page.
+
+**Proposed approach:** reuse the existing survey QR page, so no new answer flow is needed.
+
+- The vendor panel creates a send and a link per channel: `https://<review-site>/<survey-slug>?ch=teams&s=<send_id>`.
+- `GET public/scan-qr/{slug}` stays the same. Optionally accept `?ch=&s=` and count the open per channel.
+- `POST public/reviews` takes `channel` and `send_id` (§3.4).
+- **Anonymous:** the link is per send, **not per person**. Do not put an email address, phone number or person id in the link, and do not store them with the response.
+- Texts go to opt-ins only, and consent is recorded per person. That is vendor-panel data, not part of this API.
+
+> Frontend note: the review page does not read `ch`/`s` or send `channel` yet. A small frontend change is needed once this is confirmed.
+
+---
+
+## 6. Privacy and results rules the API must enforce
+
+1. Responses carry no personal identity unless the person typed an email and ticked contact consent (QR only, as today).
+2. **Groups under 5 people are never shown.** Any results endpoint that splits by department, shift or employment type must suppress buckets with fewer than 5 responses. This lives on the results/vendor side, but the stored data must support it.
+3. Profile option ids, not labels, are stored, so renaming "3rd shift" doesn't break history.
+4. Lockout (20 s) is enforced on the device. The server should still rate-limit per kiosk (for example, max 1 response per item per 10 s per kiosk) as a backstop.
+
+---
+
+## 7. What the vendor panel must provide (dependency)
+
+The review panel can only read what the vendor panel saves. The API developer needs these models in place:
+
+| Vendor panel area | Feeds |
+|---|---|
+| Kiosks (name, location, pairing codes, revoke) | §4.1, §4.2 `kiosk` |
+| Item library + 5 slots per kiosk | §4.2 `items` |
+| Survey Manager questions + reactions + intensity | §3.1 `survey`, §4.2 `items` |
+| Schedule (always / window / random / manual switch) and rotation | §4.2 `schedule`, §4.7 |
+| Screens & timing (welcome text, timers, About you on/off, consent) | §4.2 `welcome`, `timers`, `about_you`, `consent` |
+| Respondent groups (employment type, department, shift lists) | `profile_prompts` / `about_you.prompts` |
+| Trivia Bank (CSV/Excel, order, result options) | §4.3, §4.2 `trivia` |
+| Distribution Lists + sends | §5 |
+| Publish (bumps `version`) | §4.2, §4.5 |
+
+---
+
+## 8. Open questions (confirm before building)
+
+1. **Kiosk response storage:** same table as `public/reviews` with a `channel` column, or separate tables joined in reporting? The documents require one combined record, so the first is recommended.
+2. **Survey question id on kiosk responses** (§4.7 note).
+3. **Random window:** send `seed` or precomputed `windows`? Precomputed `windows` is recommended.
+4. **Distribution links:** per-send link (recommended, keeps it anonymous) or per-recipient link (enables "completion rate per list" but weakens anonymity)? The client must decide.
+5. **Web page (PWA) or native app** for the kiosk (setup PDF p.18). This API works for both.
+6. **Department/shift lists:** the mockups use placeholders until Voltava sends real lists. Keep them as data, not code.
+
+---
+
+## 9. Build order
+
+1. `channel` + `send_id` on `public/reviews` (small, unblocks combined results).
+2. `public/kiosk/pair` + `public/kiosk/config`.
+3. `public/kiosk/responses` (idempotent batch) + `public/kiosk/heartbeat`.
+4. `public/kiosk/trivia/next`.
+5. Survey rotation shared by QR and kiosk (§4.7).
+6. Distribution-link tracking (§5) once open question 4 is answered.
+
+When each endpoint is live, the frontend switches `VITE_APP_KIOSK_MOCK=false` and re-tests the checklist in `KIOSK_DEVELOPMENT.md` §4.
