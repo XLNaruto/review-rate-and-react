@@ -3,16 +3,19 @@ import Footer from "../../components/Footer";
 import { ChangeTitle } from "../../utils/ChangeTitle";
 import { buildAboutYou } from "./aboutYou";
 import {
+  ackKioskCommand,
   getKioskConfig,
   kioskNow,
   setKioskClockOffset,
   type KioskBlockReason,
+  type KioskCommand,
   type KioskConfig,
   type KioskDevice,
   type KioskItem,
   type KioskSubmission,
 } from "../../api/kiosk";
 import {
+  clearConfig,
   clearKiosk,
   loadConfig,
   loadConfigEtag,
@@ -208,18 +211,42 @@ const Kiosk = () => {
   const token = device?.device_token ?? null;
   const { enqueue, sendNow, pending } = useKioskQueue(token, unpair);
 
+  // A remote command from the vendor app. One that arrives mid-visit waits: the
+  // server repeats it on every heartbeat until it is acked.
+  const commandRunning = useRef(false);
+  const runCommand = async (command: KioskCommand) => {
+    if (!token || commandRunning.current) return;
+    if (flowRef.current.screen !== "welcome" && !blockedRef.current) return;
+    commandRunning.current = true;
+    try {
+      if (command.type === "unpair") {
+        // Wipe first; the ack then revokes the token.
+        unpair();
+        await ackKioskCommand(token, command.id);
+        return;
+      }
+      // Ack first, or the reloaded page would get the same command again.
+      if (!(await ackKioskCommand(token, command.id))) return;
+      if (command.type === "clear_cache") clearConfig();
+      window.location.reload();
+    } finally {
+      commandRunning.current = false;
+    }
+  };
+
   // Heartbeats keep going while the kiosk is closed or not set up.
   useKioskHeartbeat({
     token,
     intervalSeconds: heartbeatSeconds ?? device?.heartbeat_interval_s ?? 60,
     pending,
+    configVersion: config?.version || null,
     onReply: (r) => {
       setKioskClockOffset(r.clock_offset_ms);
       if (r.heartbeat_interval_s) setHeartbeatSeconds(r.heartbeat_interval_s);
-      // A newer published config (items, reactions, timers…): load it now
-      // instead of waiting for the 5-minute refresh.
-      const current = configRef.current?.version;
-      if (device && r.config_version != null && (current == null || r.config_version > current))
+      if (r.command) void runCommand(r.command);
+      // Another version is live (a publish or a rollback): load it now instead
+      // of waiting for the 5-minute refresh.
+      else if (device && r.live_version != null && r.live_version !== configRef.current?.version)
         void refreshConfig(device.device_token);
     },
     onUnpaired: unpair,

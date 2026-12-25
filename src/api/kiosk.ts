@@ -7,7 +7,8 @@ import type { ProfileAnswer, ProfilePrompt, ScanQrReaction } from ".";
 // kios/KIOSK_TABLET_API.md.
 //   POST kiosk/pair         (no token)               → device_token
 //   GET  kiosk/config       (Authorization: Kiosk …) → published config, ETag/304
-//   POST kiosk/heartbeat                             → server_time, interval
+//   POST kiosk/heartbeat                             → server_time, interval, live_version, command
+//   POST kiosk/commands/:id/ack                      → 204, the command was carried out
 //   POST kiosk/submissions                           → one result per answer
 //
 // The screens use the internal KioskConfig below. toKioskConfig() maps the
@@ -182,11 +183,17 @@ export type KioskDevice = {
   heartbeat_interval_s?: number;
 };
 
+// A remote command from the vendor app. It comes back on every heartbeat until
+// it is acked.
+export type KioskCommand = { id: string; type: "reload" | "clear_cache" | "unpair" };
+
 export type KioskHeartbeatReply = {
   clock_offset_ms: number | null;
   heartbeat_interval_s: number | null;
-  // The latest published config version; higher than ours means re-fetch.
-  config_version: number | null;
+  // The live config version; different from ours (higher after a publish, lower
+  // after a rollback) means re-fetch. Null when nothing is published.
+  live_version: number | null;
+  command: KioskCommand | null;
 };
 
 // "closed": KIOSK_DISABLED / VENDOR_SUSPENDED. "not_published": KIOSK_NOT_PUBLISHED.
@@ -549,12 +556,16 @@ export const getKioskConfig = async (token: string, etag?: string | null): Promi
   return common(res);
 };
 
+const toCommand = (c: any): KioskCommand | null =>
+  typeof c?.id === "string" && ["reload", "clear_cache", "unpair"].includes(c.type) ? { id: c.id, type: c.type } : null;
+
 export const sendKioskHeartbeat = async (
   token: string,
-  beat: { app_version: string; battery_pct: number | null; queued_count: number },
+  beat: { app_version: string; battery_pct: number | null; queued_count: number; config_version: number | null },
 ): Promise<KioskResult<KioskHeartbeatReply>> => {
   const body: Record<string, unknown> = { app_version: beat.app_version, queued_count: beat.queued_count };
   if (beat.battery_pct != null) body.battery_pct = beat.battery_pct;
+  if (beat.config_version) body.config_version = beat.config_version;
   const res = await send({ method: "POST", path: `${BASE}/heartbeat`, body, headers: authHeaders(token) });
   if (!ok(res)) return common(res);
   const data = unwrap(res.data);
@@ -563,13 +574,21 @@ export const sendKioskHeartbeat = async (
     data: {
       clock_offset_ms: offsetFrom(data?.server_time, Date.now()),
       heartbeat_interval_s: typeof data?.heartbeat_interval_seconds === "number" ? data.heartbeat_interval_seconds : null,
-      // The backend doc doesn't name the field yet; accept the likely names.
-      config_version: [data?.config_version, data?.version, data?.latest_config_version].find(
-        (v): v is number => typeof v === "number" && Number.isFinite(v),
-      ) ?? null,
+      live_version: typeof data?.live_version === "number" ? data.live_version : null,
+      command: toCommand(data?.command),
     },
   };
 };
+
+// Tell the server a command was carried out. False = it will come back.
+export const ackKioskCommand = async (token: string, id: string): Promise<boolean> =>
+  ok(
+    await send({
+      method: "POST",
+      path: `${BASE}/commands/${encodeURIComponent(id)}/ack`,
+      headers: authHeaders(token),
+    }),
+  );
 
 // 1–50 answers. Any non-2xx keeps the whole batch for a retry.
 export const postKioskSubmissions = async (

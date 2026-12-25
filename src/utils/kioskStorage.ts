@@ -51,6 +51,12 @@ export const saveConfig = (c: KioskConfig, etag: string | null) => {
   write(KEYS.etag, etag);
 };
 
+// "Clear tablet cache": the config goes, the pairing and unsent answers stay.
+export const clearConfig = () => {
+  write(KEYS.config, null);
+  write(KEYS.etag, null);
+};
+
 export const loadQueue = () =>
   (read<KioskSubmission[]>(KEYS.queue) ?? []).filter((s) => s?.client_submission_id && s.item_id);
 export const saveQueue = (q: KioskSubmission[]) => write(KEYS.queue, q.length ? q : null);
