@@ -144,16 +144,9 @@ body {
     background-color: rgba(0, 0, 0, 0.35);
   }
 
-  /* A reaction's circle: the API colour (see reactionBgStyle); in dark mode
-     one dark grey for every reaction, so no tinted or bright circles. */
+  /* A reaction's circle: always the API colour (see reactionBgStyle). */
   .reaction-bg {
     background-color: var(--reaction-bg);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .reaction-bg {
-      background-color: #2d2d2d;
-    }
   }
 
   .survey-card {
