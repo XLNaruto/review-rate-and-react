@@ -112,6 +112,8 @@ type FeedbackFormProps = {
   kind: "business_qr" | "product_qr";
   qrCodeId: string;
   slug: string;
+  /** From a personal link (/l/:token); sent with the answer, never stored. */
+  sendToken?: string;
   initialSubmission?: FeedbackSubmission | null;
   userInfoModes?: UserInfoModes;
   /** Answers for the separate Ethnicity question (`about_you.options.ethnicity`). */
@@ -142,6 +144,7 @@ const FeedbackForm = ({
   kind,
   qrCodeId,
   slug,
+  sendToken,
   initialSubmission,
   userInfoModes,
   ethnicityOptions = [],
@@ -652,6 +655,7 @@ const FeedbackForm = ({
     const response: any = await submitReview({
       kind,
       qr_code_id: qrCodeId,
+      ...(sendToken ? { send_token: sendToken } : {}),
       rating: selectedRating as number,
       reaction: selectedReaction as string,
       ...(descriptionMode !== "off" && trimmedDescription

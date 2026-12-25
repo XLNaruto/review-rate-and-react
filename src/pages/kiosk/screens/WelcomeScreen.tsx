@@ -11,16 +11,15 @@ type Props = {
   // Seconds left of the pause between visits (timers.lockout_seconds).
   lockSeconds: number;
   onStart: () => void;
+  maxReactions?: number; // shown before "+N more"
 };
-
-const MAX_REACTIONS = 5;
 
 // Resting screen between customers. Everything shown comes from the config:
 // welcome text, business, location, and the reactions the live items use. The whole screen starts the flow ("Tap anywhere"); the
 // buttons inside have no handler of their own, so a tap bubbles up once.
-const WelcomeScreen = ({ config, live, lockSeconds, onStart }: Props) => {
+const WelcomeScreen = ({ config, live, lockSeconds, onStart, maxReactions = 5 }: Props) => {
   const reactions = liveReactions(config.reactions, live);
-  const shown = reactions.slice(0, MAX_REACTIONS);
+  const shown = reactions.slice(0, maxReactions);
   const moreReactions = reactions.length - shown.length;
 
   return (

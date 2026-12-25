@@ -299,6 +299,8 @@ export const getRaces = async (): Promise<RaceCategory[]> => {
 export type QrReviewPayload = {
   kind: "business_qr" | "product_qr";
   qr_code_id: string;
+  // Opened from a personal link (/l/:token): counts the answer for that send.
+  send_token?: string;
   rating: number;
   reaction: string;
   description?: string;
@@ -341,6 +343,8 @@ export type SurveyAnswer = {
 export type SurveyReviewPayload = {
   kind: "survey";
   survey_id: string;
+  // Opened from a personal link (/l/:token): counts the answer for that send.
+  send_token?: string;
   // The printed QR the survey was opened from (scan-qr's top-level
   // `qr_code_id`). Left out when the survey was opened from its own link.
   qr_code_id?: string;

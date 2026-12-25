@@ -1,14 +1,11 @@
 import { Component, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import Footer from "../../components/Footer";
 import { ChangeTitle } from "../../utils/ChangeTitle";
-import { buildProfilePayload } from "../../api";
+import { buildAboutYou } from "./aboutYou";
 import {
-  PREFER_NOT_TO_SAY,
   getKioskConfig,
   kioskNow,
   setKioskClockOffset,
-  type KioskAboutYou,
-  type KioskAnswer,
   type KioskBlockReason,
   type KioskConfig,
   type KioskDevice,
@@ -32,13 +29,13 @@ import { useKioskQueue } from "../../hooks/useKioskQueue";
 import { useKioskHeartbeat } from "../../hooks/useKioskHeartbeat";
 import { useKioskHardening } from "../../hooks/useKioskHardening";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus";
-import { flowReducer, initialFlow, itemReactions, type Flow } from "./kioskFlow";
+import { flowReducer, initialFlow, itemReactions, surveyAnswers } from "./kioskFlow";
 import { KioskScreen } from "./KioskUi";
 import PairingScreen from "./screens/PairingScreen";
 import ClosedScreen from "./screens/ClosedScreen";
 import UnavailableScreen from "./screens/UnavailableScreen";
 import ChooseScreen from "./screens/ChooseScreen";
-import AboutScreen, { AGE_MAX, AGE_MIN } from "./screens/AboutScreen";
+import AboutScreen from "./screens/AboutScreen";
 import RateScreen from "./screens/RateScreen";
 import SurveyScreen from "./screens/SurveyScreen";
 import WelcomeScreen from "./screens/WelcomeScreen";
@@ -71,33 +68,6 @@ class KioskErrorBoundary extends Component<{ children: ReactNode; onError: () =>
 
 // Device clock, for durations (completion_ms). Called from event handlers only.
 const deviceNow = () => Date.now();
-
-// The "About you" answers of the visit, sent with every answer of it. Only
-// values the config still offers; undefined when nothing was answered.
-const buildAboutYou = (config: KioskConfig, flow: Flow): KioskAboutYou | undefined => {
-  if (!config.about_you.enabled) return undefined;
-  const out: KioskAboutYou = { profile: buildProfilePayload(config.about_you.profile, flow.about) };
-  let any = out.profile.length > 0;
-  for (const b of config.about_you.builtins) {
-    const v = flow.aboutBuiltin[b.key];
-    if (!v) continue;
-    if (b.kind === "number") {
-      if (v === PREFER_NOT_TO_SAY) {
-        if (!b.prefer_not_to_say) continue;
-        out[`${b.key}_prefer_not_to_say`] = true;
-        any = true;
-        continue;
-      }
-      const n = Number(v);
-      if (!Number.isInteger(n) || n < AGE_MIN || n > AGE_MAX) continue;
-      out[b.key] = n;
-    } else if (b.options.some((o) => o.value === v)) {
-      out[b.key] = v;
-    } else continue;
-    any = true;
-  }
-  return any ? out : undefined;
-};
 
 const Kiosk = () => {
   useKioskHardening();
@@ -339,10 +309,8 @@ const Kiosk = () => {
     dispatch({ type: "thanks" });
   };
 
-  const submitSurvey = () => {
-    const answers: KioskAnswer[] = flow.questionIds.flatMap((id) =>
-      flow.answers[id] ? [{ survey_question_id: id, answer: flow.answers[id] }] : [],
-    );
+  const submitSurvey = (item: KioskItem) => {
+    const answers = surveyAnswers(item, flow);
     const s = submission({ answers });
     if (!s || !answers.length) return;
     enqueue(s);
@@ -467,11 +435,12 @@ const Kiosk = () => {
             questions={questions}
             step={flow.step}
             answers={flow.answers}
+            ratings={flow.ratings}
             reactions={itemReactions(config.reactions, item!.reaction_ids)}
             subtitle={subtitle}
-            onAnswer={(questionId, value) => dispatch({ type: "surveyAnswer", questionId, value })}
+            onAnswer={(questionId, value, rating) => dispatch({ type: "surveyAnswer", questionId, value, rating })}
             onStep={(step) => dispatch({ type: "surveyStep", step })}
-            onSubmit={submitSurvey}
+            onSubmit={() => submitSurvey(item!)}
           />
         );
       case "trivia":

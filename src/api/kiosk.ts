@@ -20,7 +20,7 @@ const BASE = "kiosk";
 export const APP_VERSION = (import.meta.env.VITE_APP_VERSION || "dev").slice(0, 50);
 
 // Bumped when KioskConfig changes shape, so an older cached copy is dropped.
-export const CONFIG_SCHEMA = 2;
+export const CONFIG_SCHEMA = 3;
 
 export type KioskItemType = "product" | "location" | "survey" | "trivia";
 
@@ -42,7 +42,8 @@ export type KioskTriviaSettings = {
 export type KioskItem = {
   item_id: string;
   type: KioskItemType;
-  icon: string; // emoji shown when there's no image
+  icon: string; // the vendor's emoji, else one for the type
+  has_own_icon: boolean; // the vendor picked `icon`: Choose shows it over the image
   image_url: string | null;
   title: string;
   subtitle: string;
@@ -51,7 +52,7 @@ export type KioskItem = {
   // Product and location items: reaction ids in display order. null = the
   // vendor's whole active set (every reaction in the config).
   reaction_ids: string[] | null;
-  intensity: boolean; // ask 1–5
+  intensity: boolean; // ask 1–5 (never on trivia)
   // Survey and trivia items: the question pool. Trivia comes without answers.
   questions: KioskQuestion[];
   trivia: KioskTriviaSettings | null;
@@ -121,7 +122,13 @@ export type KioskAnswerValue =
   | { type: "rating_1_5"; value: number }
   | { type: "reaction"; value: string };
 
-export type KioskAnswer = { survey_question_id: string; answer: KioskAnswerValue };
+export type KioskAnswer = {
+  survey_question_id: string;
+  answer: KioskAnswerValue;
+  // Reaction questions repeat the reaction here, with its 1–5 when asked.
+  reaction?: string;
+  rating?: number;
+};
 
 export type KioskAboutYou = {
   age?: number;
@@ -151,6 +158,7 @@ export type KioskTriviaResult = {
   correct_option: string | null; // null when show_answer is off
   fun_fact: string | null; // null when show_fun_fact is off
   pct_right: number | null; // null when show_pct_right is off
+  pct_right_today: number | null; // same, today's answers only
 };
 
 export type KioskSubmissionStatus = "accepted" | "duplicate" | "rejected";
@@ -259,10 +267,11 @@ const toItem = (x: any): KioskItem | null => {
   return {
     item_id: id,
     type: t,
-    icon: ICONS[t],
+    icon: str(x.icon) ?? ICONS[t],
+    has_own_icon: str(x.icon) != null,
     image_url: str(x.image_url),
     title: str(x.title) ?? "",
-    subtitle: SUBTITLES[t],
+    subtitle: str(x.subtitle) ?? SUBTITLES[t],
     question: str(x.question_text),
     reaction_ids: Array.isArray(x.reaction_ids) ? x.reaction_ids.map(String) : null,
     intensity: !!x.ask_intensity,
@@ -372,7 +381,11 @@ export const toKioskConfig = (w: any, receivedAt = Date.now()): KioskConfig => {
       location: w.kiosk?.location_name ?? null,
       day_start_minute: num(w.kiosk?.business_day_start_minute, 360),
     },
-    welcome: { ...DEFAULT_WELCOME, headline: str(w.kiosk?.welcome_text)?.trim() ?? DEFAULT_WELCOME.headline },
+    welcome: {
+      ...DEFAULT_WELCOME,
+      headline: str(w.kiosk?.welcome_text)?.trim() ?? DEFAULT_WELCOME.headline,
+      line: str(w.kiosk?.welcome_subtext)?.trim() ?? DEFAULT_WELCOME.line,
+    },
     // Slot order is the vendor's `position` (1–5), not the array order.
     items: arr(w.items)
       .map((x, i) => ({ x, pos: num(x?.position, i + 1) }))
@@ -408,12 +421,13 @@ const toDevice = (w: any): KioskDevice => ({
   heartbeat_interval_s: w?.heartbeat_interval_seconds,
 });
 
-const toTrivia = (t: any): KioskTriviaResult => ({
+export const toTrivia = (t: any): KioskTriviaResult => ({
   survey_question_id: t?.survey_question_id ?? t?.question_id ?? null,
   correct: typeof t?.correct === "boolean" ? t.correct : null,
   correct_option: t?.correct_option ?? null,
   fun_fact: t?.fun_fact ?? null,
   pct_right: typeof t?.pct_right === "number" ? t.pct_right : null,
+  pct_right_today: typeof t?.pct_right_today === "number" ? t.pct_right_today : null,
 });
 
 // One result per answer, in the order sent. Ids are matched when present,
@@ -444,13 +458,13 @@ type KioskRequest = {
   headers: Record<string, string>;
   timeoutMs?: number;
 };
-type KioskHttpResponse = { status: number; data: any; headers: Record<string, string> };
+export type KioskHttpResponse = { status: number; data: any; headers: Record<string, string> };
 
 const API_URL = import.meta.env.VITE_APP_API_URL;
 
 // No ApiHelper here: the kiosk must handle 429 itself (the full-page rate-limit
 // gate would take over a customer-facing tablet) and must see 304 + ETag.
-const send = async (req: KioskRequest): Promise<KioskHttpResponse> => {
+export const send = async (req: KioskRequest): Promise<KioskHttpResponse> => {
   try {
     const res = await axios.request({
       method: req.method,
@@ -466,11 +480,11 @@ const send = async (req: KioskRequest): Promise<KioskHttpResponse> => {
   }
 };
 
-const baseHeaders = (): Record<string, string> => ({ ...(apiHeader(false)!.headers as Record<string, string>) });
+export const baseHeaders = (): Record<string, string> => ({ ...(apiHeader(false)!.headers as Record<string, string>) });
 const authHeaders = (token: string): Record<string, string> => ({ ...baseHeaders(), Authorization: `Kiosk ${token}` });
 
-const unwrap = (body: any) => (body && typeof body === "object" && "data" in body && body.data ? body.data : body);
-const errorCode = (res: KioskHttpResponse) => String(res.data?.error ?? "");
+export const unwrap = (body: any) => (body && typeof body === "object" && "data" in body && body.data ? body.data : body);
+export const errorCode = (res: KioskHttpResponse) => String(res.data?.error ?? "");
 
 // Shared error mapping for every call made with a device token.
 const common = (res: KioskHttpResponse): Common => {
@@ -484,7 +498,7 @@ const common = (res: KioskHttpResponse): Common => {
   return { status: "error" };
 };
 
-const ok = (res: KioskHttpResponse) => res.status >= 200 && res.status < 300;
+export const ok = (res: KioskHttpResponse) => res.status >= 200 && res.status < 300;
 
 // server_time − device clock, or null when the reply has none.
 const offsetFrom = (serverTime: unknown, receivedAt: number) => {

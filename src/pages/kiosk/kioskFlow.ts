@@ -1,5 +1,5 @@
 import type { ScanQrReaction } from "../../api";
-import type { KioskAnswerValue, KioskItem, KioskTriviaResult } from "../../api/kiosk";
+import type { KioskAnswer, KioskAnswerValue, KioskItem, KioskTriviaResult } from "../../api/kiosk";
 
 // The customer's path through the kiosk (frontend guide §4.1):
 //   Welcome → About you? → Choose (skipped with one live item) → item → Thank you
@@ -40,6 +40,7 @@ export type Flow = {
   // Survey.
   step: number;
   answers: Record<string, KioskAnswerValue>;
+  ratings: Record<string, number>; // 1–5 on reaction questions, when the item asks it
   // Trivia.
   triviaAnswer: string | null; // the option text
   funReaction: string | null;
@@ -56,6 +57,7 @@ const freshItem = {
   intensity: null,
   step: 0,
   answers: {} as Record<string, KioskAnswerValue>,
+  ratings: {} as Record<string, number>,
   triviaAnswer: null,
   funReaction: null,
   funIntensity: null,
@@ -89,7 +91,7 @@ export type FlowAction =
       shownAt: number;
     }
   | { type: "rateChange"; reaction: string | null; intensity: number | null }
-  | { type: "surveyAnswer"; questionId: string; value: KioskAnswerValue | null }
+  | { type: "surveyAnswer"; questionId: string; value: KioskAnswerValue | null; rating?: number | null }
   | { type: "surveyStep"; step: number }
   | { type: "triviaAnswer"; option: string }
   | { type: "triviaFun" }
@@ -142,7 +144,10 @@ export const flowReducer = (s: Flow, a: FlowAction): Flow => {
       const answers = { ...s.answers };
       if (a.value) answers[a.questionId] = a.value;
       else delete answers[a.questionId];
-      return { ...s, answers };
+      const ratings = { ...s.ratings };
+      if (a.value && a.rating != null) ratings[a.questionId] = a.rating;
+      else delete ratings[a.questionId];
+      return { ...s, answers, ratings };
     }
     case "surveyStep":
       return go(s, "survey", { step: a.step });
@@ -184,6 +189,20 @@ export const canSubmitRate = (item: KioskItem, v: { reaction: string | null; int
 
 export const isAnswered = (v: KioskAnswerValue | undefined) =>
   !!v && (v.type === "multiple_choice" ? v.selected.length > 0 : v.value != null && v.value !== "");
+
+// A survey item with ask_intensity also needs 1–5 on each reaction question.
+export const isSurveyAnswered = (item: KioskItem, v: KioskAnswerValue | undefined, rating: number | undefined) =>
+  isAnswered(v) && (v?.type !== "reaction" || !item.intensity || rating != null);
+
+// The survey answers as the API takes them, in question order.
+export const surveyAnswers = (item: KioskItem, flow: Pick<Flow, "questionIds" | "answers" | "ratings">): KioskAnswer[] =>
+  flow.questionIds.flatMap((id): KioskAnswer[] => {
+    const answer = flow.answers[id];
+    if (!answer) return [];
+    if (answer.type !== "reaction") return [{ survey_question_id: id, answer }];
+    const rating = item.intensity ? flow.ratings[id] : undefined;
+    return [{ survey_question_id: id, answer, reaction: answer.value, ...(rating != null ? { rating } : {}) }];
+  });
 
 // The reactions a customer can actually give right now, for the Welcome
 // preview: each live item's reaction_ids, in item (slot) order, without

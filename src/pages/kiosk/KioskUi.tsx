@@ -58,16 +58,19 @@ export const BusinessBlock = ({ logo, name }: { logo: string | null; name: strin
 export const ItemTile = ({
   item,
   className = "w-14 h-14 rounded-2xl text-[28px]",
+  preferIcon = false,
 }: {
   item: KioskItem;
   className?: string;
+  /** Show the vendor's own emoji instead of the image, when there is one. */
+  preferIcon?: boolean;
 }) => (
   <div
     aria-hidden
     className={`shrink-0 grid place-items-center overflow-hidden ${className}`}
     style={{ backgroundColor: TYPE_COLORS[item.type] }}
   >
-    {item.image_url ? (
+    {item.image_url && !(preferIcon && item.has_own_icon) ? (
       <SmartImage
         wrapperClassName="block w-full h-full"
         className="w-full h-full object-cover"

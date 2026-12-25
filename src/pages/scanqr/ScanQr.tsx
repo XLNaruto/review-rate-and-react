@@ -64,8 +64,13 @@ const submissionMatches = (data: any, saved: SubmissionRecord) => {
   return questions.every((q) => q?.id && q.id in answered);
 };
 
-const ScanQr = () => {
-  const { slug = "" } = useParams<{ slug: string }>();
+// `slug` and `sendToken` are set when a personal link (/l/:token) opens this
+// page; a scan reads the slug from the URL.
+type Props = { slug?: string; sendToken?: string };
+
+const ScanQr = ({ slug: linkSlug, sendToken }: Props) => {
+  const { slug: urlSlug = "" } = useParams<{ slug: string }>();
+  const slug = linkSlug ?? urlSlug;
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [submitted, setSubmitted] = useState(false);
@@ -84,7 +89,9 @@ const ScanQr = () => {
       // path (react-hooks/set-state-in-effect).
       const [cached, saved, cachedClosed] = await Promise.all([
         slug ? getQrData(slug) : Promise.resolve(null),
-        slug ? getSubmission(slug) : Promise.resolve(null),
+        // Saved per slug, but each personal link is its own request (a weekly
+        // send, or someone else on this device), so it starts with the form.
+        slug && !sendToken ? getSubmission(slug) : Promise.resolve(null),
         slug ? getQrClosed(slug) : Promise.resolve(null),
       ]);
       if (cancelled) return;
@@ -140,7 +147,7 @@ const ScanQr = () => {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, sendToken]);
 
   // Re-fetch the scan response, e.g. after the server rejects a respondent-group
   // option the business just removed, or the day's survey question changed, so
@@ -203,6 +210,11 @@ const ScanQr = () => {
   const visitTypeOptions = getVisitTypeOptions(data);
   const budgetOptions = getBudgetOptions(data);
   const aboutNotice = getAboutNotice(data);
+  // The default intro says "You scanned a QR", which a personal link didn't.
+  const introLine =
+    sendToken && !submitted
+      ? "Choose how you want to leave feedback"
+      : undefined;
   const handleSubmitted = () => {
     setSubmitted(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -213,7 +225,10 @@ const ScanQr = () => {
     return (
       <div className="w-full p-4">
         <div className="sm:w-[370px] mx-auto">
-          <ExperienceHeader variant={submitted ? "thanks" : "intro"} />
+          <ExperienceHeader
+            variant={submitted ? "thanks" : "intro"}
+            description={introLine}
+          />
           <div className="mb-5 animate-fade-in-up [animation-delay:80ms]">
             <h5 className="text-center text-placeholder text-[14px] mb-2">
               Business
@@ -252,6 +267,7 @@ const ScanQr = () => {
             // on the survey's own link, so nothing is sent.
             qrCodeId={data.qr_code_id ?? null}
             slug={slug}
+            sendToken={sendToken}
             initialSubmission={submission}
             questions={survey?.questions ?? []}
             reactionOnAllQuestions={!!survey?.reaction_on_all_questions}
@@ -277,7 +293,10 @@ const ScanQr = () => {
     return (
       <div className="w-full p-4">
         <div className="sm:w-[370px] mx-auto">
-          <ExperienceHeader variant={submitted ? "thanks" : "intro"} />
+          <ExperienceHeader
+            variant={submitted ? "thanks" : "intro"}
+            description={introLine}
+          />
           <BusinessDetails
             key={submitted ? "thanks" : "intro"}
             variant="product"
@@ -296,6 +315,7 @@ const ScanQr = () => {
             onBlocked={handleBlocked}
             qrCodeId={qrCodeId}
             slug={slug}
+            sendToken={sendToken}
             initialSubmission={submission}
             userInfoModes={userInfoModes}
             ethnicityOptions={ethnicityOptions}
@@ -314,7 +334,10 @@ const ScanQr = () => {
   return (
     <div className="w-full p-4">
       <div className="sm:w-[370px] mx-auto">
-        <ExperienceHeader variant={submitted ? "thanks" : "intro"} />
+        <ExperienceHeader
+            variant={submitted ? "thanks" : "intro"}
+            description={introLine}
+          />
         <BusinessDetails
           key={submitted ? "thanks" : "intro"}
           variant="business"
@@ -336,6 +359,7 @@ const ScanQr = () => {
           onBlocked={handleBlocked}
           qrCodeId={qrCodeId}
           slug={slug}
+          sendToken={sendToken}
           initialSubmission={submission}
           userInfoModes={userInfoModes}
           ethnicityOptions={ethnicityOptions}

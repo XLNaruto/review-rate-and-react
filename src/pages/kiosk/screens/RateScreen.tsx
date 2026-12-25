@@ -16,9 +16,11 @@ type Props = {
   value: RateValue;
   onChange: (next: RateValue) => void;
   onSubmit: () => void;
+  large?: boolean; // tablet-size tap targets
+  busy?: boolean; // the answer is being sent
 };
 
-const RateScreen = ({ item, config, value, onChange, onSubmit }: Props) => {
+const RateScreen = ({ item, config, value, onChange, onSubmit, large = true, busy = false }: Props) => {
   const reactions = itemReactions(config.reactions, item.reaction_ids);
   const ready = canSubmitRate(item, value);
 
@@ -41,7 +43,7 @@ const RateScreen = ({ item, config, value, onChange, onSubmit }: Props) => {
               onChange={(n) => onChange({ ...value, reaction: n.reaction, intensity: n.rating })}
               reactions={reactions}
               visibleCount={6}
-              large
+              large={large}
             />
             {value.reaction && (
               <p className="mt-4 text-[14px] text-placeholder">
@@ -55,13 +57,13 @@ const RateScreen = ({ item, config, value, onChange, onSubmit }: Props) => {
             selectedType={value.reaction}
             onSelect={(type) => onChange({ ...value, reaction: type })}
             visibleCount={6}
-            large
+            large={large}
           />
         )}
       </div>
 
-      <KioskButton className="mt-auto" disabled={!ready} onClick={onSubmit}>
-        Submit feedback
+      <KioskButton className="mt-auto" disabled={!ready || busy} onClick={onSubmit}>
+        {busy ? "Sending…" : "Submit feedback"}
       </KioskButton>
     </KioskScreen>
   );

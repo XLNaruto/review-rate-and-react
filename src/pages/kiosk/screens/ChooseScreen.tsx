@@ -26,7 +26,7 @@ const ChooseScreen = ({ items, answered, onPick }: Props) => (
             style={{ animationDelay: `${60 + i * 50}ms` }}
             className="flex items-center gap-4 w-full rounded-[24px] border border-border-mute bg-white p-3 pr-4 text-left cursor-pointer transition-all active:scale-[0.98] hover:border-black disabled:opacity-45 disabled:cursor-not-allowed animate-fade-in-up"
           >
-            <ItemTile item={item} />
+            <ItemTile item={item} preferIcon />
             <span className="flex-1 min-w-0">
               <b className="block text-[17px] leading-tight truncate">{item.title}</b>
               {item.subtitle && (

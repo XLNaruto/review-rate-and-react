@@ -106,6 +106,8 @@ type SurveyFormProps = {
   /** Printed QR the survey was opened from; null/empty on the survey's own link. */
   qrCodeId?: string | null;
   slug: string;
+  /** From a personal link (/l/:token); sent with the answer, never stored. */
+  sendToken?: string;
   initialSubmission?: SurveySubmission | null;
   questions: SurveyQuestion[];
   /** Older surveys: every question carries an emoji + 1–5 points. */
@@ -199,6 +201,7 @@ const SurveyForm = ({
   surveyId,
   qrCodeId,
   slug,
+  sendToken,
   initialSubmission,
   questions,
   reactionOnAllQuestions = false,
@@ -702,6 +705,7 @@ const SurveyForm = ({
       kind: "survey",
       survey_id: surveyId,
       ...(qrCodeId ? { qr_code_id: qrCodeId } : {}),
+      ...(sendToken ? { send_token: sendToken } : {}),
       completion_ms: msSince(startedAt),
       answers: builtAnswers,
       ...(descriptionMode !== "off" && trimmedDescription
