@@ -8,6 +8,7 @@ const KEYS = {
   config: "kiosk.config",
   etag: "kiosk.config-etag",
   queue: "kiosk.submissions",
+  queueOwner: "kiosk.submissions-kiosk",
   lockout: "kiosk.lockout-until",
 } as const;
 
@@ -36,7 +37,14 @@ export const loadDevice = () => {
   const d = read<KioskDevice>(KEYS.device);
   return d?.device_token && d.kiosk_id ? d : null;
 };
-export const saveDevice = (d: KioskDevice) => write(KEYS.device, d);
+// Answers kept from before a re-pair belong to one kiosk: paired to another,
+// they can never be stored, so they are dropped.
+export const saveDevice = (d: KioskDevice) => {
+  const owner = read<string>(KEYS.queueOwner);
+  if (owner && owner !== d.kiosk_id) write(KEYS.queue, null);
+  write(KEYS.queueOwner, null);
+  write(KEYS.device, d);
+};
 
 // The ETag belongs to the cached config: a 304 is only safe while that config
 // is still on the tablet, so they are saved and cleared together.
@@ -65,9 +73,13 @@ export const saveQueue = (q: KioskSubmission[]) => write(KEYS.queue, q.length ? 
 export const loadLockout = () => read<number>(KEYS.lockout) ?? 0;
 export const saveLockout = (until: number) => write(KEYS.lockout, until > Date.now() ? until : null);
 
-// Unpaired or revoked: forget everything tied to this device.
-export const clearKiosk = () => {
-  for (const k of [...Object.values(KEYS), ...LEGACY_KEYS]) write(k, null);
+// Unpaired or revoked: forget everything tied to this device. `keepAnswers`
+// leaves the unsent answers, marked with their kiosk, for after a re-pair.
+export const clearKiosk = (keepAnswers = false) => {
+  const owner = loadDevice()?.kiosk_id ?? read<string>(KEYS.queueOwner);
+  const keep = keepAnswers && owner && loadQueue().length > 0;
+  for (const k of [...Object.values(KEYS), ...LEGACY_KEYS]) if (!keep || k !== KEYS.queue) write(k, null);
+  if (keep) write(KEYS.queueOwner, owner);
 };
 
 // crypto.randomUUID needs a secure context; a tablet on a LAN http URL isn't one.

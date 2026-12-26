@@ -82,6 +82,10 @@ const Kiosk = () => {
     setKioskClockOffset(cached?.clock_offset_ms); // before the first clock reading
     return cached;
   });
+  // A config that has just loaded. It takes over on Welcome only: a publish in
+  // the middle of a visit must not swap the questions or the version the
+  // customer is answering.
+  const [nextConfig, setNextConfig] = useState<KioskConfig | null>(null);
   const [configFailed, setConfigFailed] = useState(false);
   // Set from a 403/404 on the config: the server says don't take feedback.
   const [blocked, setBlocked] = useState<{ reason: KioskBlockReason; code: string } | null>(null);
@@ -91,6 +95,10 @@ const Kiosk = () => {
   const [checking, setChecking] = useState(false);
   const [heartbeatSeconds, setHeartbeatSeconds] = useState<number | null>(null);
   const [flow, dispatch] = useReducer(flowReducer, undefined, () => initialFlow());
+  if (nextConfig && flow.screen === "welcome") {
+    setConfig(nextConfig);
+    setNextConfig(null);
+  }
   // Device-clock ms until the next visit may start (timers.lockout_seconds).
   const [lockUntil, setLockUntil] = useState(loadLockout);
   const [clock, setClock] = useState(() => ({ at: kioskNow(), real: Date.now() }));
@@ -126,14 +134,19 @@ const Kiosk = () => {
     dispatch({ type: "reset" });
   }, []);
 
-  const unpair = useCallback(() => {
-    clearKiosk();
+  const forgetDevice = useCallback((keepAnswers: boolean) => {
+    clearKiosk(keepAnswers);
     setDevice(null);
     setConfig(null);
+    setNextConfig(null);
     setBlocked(null);
     setLockUntil(0);
     dispatch({ type: "reset" });
   }, []);
+  // Unpaired on purpose (staff button or remote command): wipe everything.
+  const unpair = useCallback(() => forgetDevice(false), [forgetDevice]);
+  // A 401: pair again. Unsent answers wait for that (frontend guide §4.8).
+  const revoked = useCallback(() => forgetDevice(true), [forgetDevice]);
 
   const refreshConfig = useCallback(
     async (token: string) => {
@@ -142,16 +155,15 @@ const Kiosk = () => {
       if (res.status === "ok") {
         saveConfig(res.data, res.etag);
         setKioskClockOffset(res.data.clock_offset_ms);
-        setConfig(res.data);
+        setNextConfig(res.data);
         setConfigFailed(false);
         setBlocked(null);
-        dispatch({ type: "configChanged", itemIds: res.data.items.map((i) => i.item_id) });
       } else if (res.status === "not_modified") {
         // 304: the cached config is still current.
         setConfigFailed(false);
         setBlocked(null);
       } else if (res.status === "unpaired") {
-        unpair();
+        revoked();
       } else if (res.status === "blocked") {
         setBlocked({ reason: res.reason, code: res.code });
         // End any visit in progress, but only on the way in: a reset remounts
@@ -164,7 +176,7 @@ const Kiosk = () => {
         setConfigFailed(true);
       }
     },
-    [unpair],
+    [revoked],
   );
 
   // Load the published config on start (the cached copy shows meanwhile).
@@ -209,7 +221,7 @@ const Kiosk = () => {
   }, [device, checking, refreshConfig]);
 
   const token = device?.device_token ?? null;
-  const { enqueue, sendNow, pending } = useKioskQueue(token, unpair);
+  const { enqueue, sendNow, pending } = useKioskQueue(token, revoked);
 
   // A remote command from the vendor app. One that arrives mid-visit waits: the
   // server repeats it on every heartbeat until it is acked.
@@ -249,7 +261,7 @@ const Kiosk = () => {
       else if (device && r.live_version != null && r.live_version !== configRef.current?.version)
         void refreshConfig(device.device_token);
     },
-    onUnpaired: unpair,
+    onUnpaired: revoked,
   });
 
   // ---- liveness (server time) ----------------------------------------------
@@ -479,7 +491,7 @@ const Kiosk = () => {
             answer={flow.triviaAnswer}
             onAnswer={(option) => dispatch({ type: "triviaAnswer", option })}
             onSubmit={() =>
-              item!.trivia?.ask_fun_rating && config.reactions.length
+              item!.trivia?.ask_fun_rating && itemReactions(config.reactions, item!.reaction_ids).length
                 ? dispatch({ type: "triviaFun" })
                 : submitTrivia()
             }

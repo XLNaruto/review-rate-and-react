@@ -66,7 +66,10 @@ export const useKioskQueue = (token: string | null, onUnpaired: () => void) => {
     const batch = loadQueue()
       .filter((s) => !inFlight.current.has(s.client_submission_id))
       .slice(0, BATCH);
-    if (!batch.length) return;
+    if (!batch.length) {
+      setPending(loadQueue().length); // a re-pair may have dropped old answers
+      return;
+    }
     if (typeof navigator !== "undefined" && !navigator.onLine) return; // the "online" event retries
 
     flushing.current = true;

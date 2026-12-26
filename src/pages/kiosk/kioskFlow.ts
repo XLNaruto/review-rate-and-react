@@ -98,8 +98,7 @@ export type FlowAction =
   | { type: "funChange"; reaction: string | null; intensity: number | null }
   | { type: "triviaSending" }
   | { type: "triviaDone"; itemId: string; result: KioskTriviaResult | null }
-  | { type: "thanks" }
-  | { type: "configChanged"; itemIds: string[] };
+  | { type: "thanks" };
 
 const go = (s: Flow, screen: KioskScreenName, patch: Partial<Flow> = {}): Flow => ({
   ...s,
@@ -166,9 +165,6 @@ export const flowReducer = (s: Flow, a: FlowAction): Flow => {
         : s;
     case "thanks":
       return go(s, "thanks", { answered: markAnswered(s) });
-    case "configChanged":
-      // A republish removed the item someone is answering: start over.
-      return s.itemId && !a.itemIds.includes(s.itemId) ? initialFlow(s.seq + 1) : s;
   }
 };
 
