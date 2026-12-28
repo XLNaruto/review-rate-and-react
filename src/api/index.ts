@@ -1,4 +1,5 @@
 import { apiHeader, getData, postData } from "../utils/ApiHelper";
+import { getDeviceCode } from "../utils/deviceCode";
 import {
   mapEthnicityTree,
   mapRaceTree,
@@ -416,9 +417,12 @@ export const REACTION_NOT_AVAILABLE = "REACTION_NOT_AVAILABLE";
 export const submitReview = async (payload: ReviewPayload) => {
   // A 429 on submit is shown inline (the form keeps its answers), so it must
   // not trip the full-page rate-limit gate.
+  // Added here so every kind (business, product, survey) carries it. Left out
+  // entirely when there's no code: the API rejects null / "".
+  const deviceCode = getDeviceCode();
   const response: any = await postData(
     "public/reviews",
-    payload,
+    { ...payload, ...(deviceCode ? { device_code: deviceCode } : {}) },
     apiHeader(false),
     { skipRateLimitGate: true },
   );

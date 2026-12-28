@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { getDeviceCode } from './utils/deviceCode'
 
 // After a deploy, a tab still running the previous build can request a lazy
 // chunk that no longer exists (the host answers with index.html, so the import
@@ -19,6 +20,9 @@ window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault()
   window.location.reload()
 })
+
+// Create this browser's device code on the first visit.
+getDeviceCode()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
