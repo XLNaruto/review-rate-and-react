@@ -82,9 +82,9 @@ const Kiosk = () => {
     setKioskClockOffset(cached?.clock_offset_ms); // before the first clock reading
     return cached;
   });
-  // A config that has just loaded. It takes over on Welcome only: a publish in
-  // the middle of a visit must not swap the questions or the version the
-  // customer is answering.
+  // A config that has just loaded. It takes over between items only (Welcome,
+  // Choose, Thank you): a publish must not swap the questions or the version
+  // the customer is answering, but a survey that is over must leave Choose.
   const [nextConfig, setNextConfig] = useState<KioskConfig | null>(null);
   const [configFailed, setConfigFailed] = useState(false);
   // Set from a 403/404 on the config: the server says don't take feedback.
@@ -95,7 +95,7 @@ const Kiosk = () => {
   const [checking, setChecking] = useState(false);
   const [heartbeatSeconds, setHeartbeatSeconds] = useState<number | null>(null);
   const [flow, dispatch] = useReducer(flowReducer, undefined, () => initialFlow());
-  if (nextConfig && flow.screen === "welcome") {
+  if (nextConfig && ["welcome", "choose", "thanks"].includes(flow.screen)) {
     setConfig(nextConfig);
     setNextConfig(null);
   }
@@ -221,7 +221,10 @@ const Kiosk = () => {
   }, [device, checking, refreshConfig]);
 
   const token = device?.device_token ?? null;
-  const { enqueue, sendNow, pending } = useKioskQueue(token, revoked);
+  const { enqueue, sendNow, pending } = useKioskQueue(token, revoked, () => {
+    // A refused answer (not_live, …) is dropped; the slots may have changed.
+    if (token) void refreshConfig(token);
+  });
 
   // A remote command from the vendor app. One that arrives mid-visit waits: the
   // server repeats it on every heartbeat until it is acked.
@@ -371,7 +374,7 @@ const Kiosk = () => {
     void sendNow(s).then((r) => {
       const result =
         r && r.status !== "rejected" ? (r.trivia.find((t) => t.survey_question_id === qid) ?? r.trivia[0] ?? null) : null;
-      dispatch({ type: "triviaDone", itemId, result });
+      dispatch({ type: "triviaDone", itemId, result, rejected: r?.status === "rejected" });
     });
   };
 
@@ -512,7 +515,8 @@ const Kiosk = () => {
           <TriviaResultScreen
             status={flow.triviaStatus ?? "sending"}
             result={flow.triviaResult}
-            onDone={() => dispatch({ type: "thanks" })}
+            // Refused: back to what is still live, or Welcome.
+            onDone={() => (flow.triviaStatus === "rejected" ? proceed(flow.answered) : dispatch({ type: "thanks" }))}
           />
         );
       case "thanks":

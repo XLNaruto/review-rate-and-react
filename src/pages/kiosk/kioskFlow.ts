@@ -16,7 +16,8 @@ export type KioskScreenName =
   | "triviaResult"
   | "thanks";
 
-export type TriviaStatus = "sending" | "done" | "offline";
+// offline: no result, the answer waits in the queue. rejected: the server refused it.
+export type TriviaStatus = "sending" | "done" | "offline" | "rejected";
 
 export type Flow = {
   screen: KioskScreenName;
@@ -97,7 +98,7 @@ export type FlowAction =
   | { type: "triviaFun" }
   | { type: "funChange"; reaction: string | null; intensity: number | null }
   | { type: "triviaSending" }
-  | { type: "triviaDone"; itemId: string; result: KioskTriviaResult | null }
+  | { type: "triviaDone"; itemId: string; result: KioskTriviaResult | null; rejected?: boolean }
   | { type: "thanks" };
 
 const go = (s: Flow, screen: KioskScreenName, patch: Partial<Flow> = {}): Flow => ({
@@ -161,7 +162,7 @@ export const flowReducer = (s: Flow, a: FlowAction): Flow => {
     case "triviaDone":
       // Ignore a reply that lands after the customer moved on.
       return s.screen === "triviaResult" && s.itemId === a.itemId && s.triviaStatus === "sending"
-        ? { ...s, triviaStatus: a.result ? "done" : "offline", triviaResult: a.result }
+        ? { ...s, triviaStatus: a.rejected ? "rejected" : a.result ? "done" : "offline", triviaResult: a.result }
         : s;
     case "thanks":
       return go(s, "thanks", { answered: markAnswered(s) });

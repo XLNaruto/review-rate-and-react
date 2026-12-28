@@ -10,10 +10,13 @@ const SWEEP_MS = 60_000;
 // plain "Thanks!" (the answer stays queued).
 const SEND_NOW_TIMEOUT_MS = 8_000;
 
-const logRejected = (results: KioskSubmissionResult[]) => {
-  for (const r of results)
-    if (r.status === "rejected")
-      console.warn(`[kiosk] answer ${r.client_submission_id} rejected: ${r.reason}`, r.detail);
+// Logs the refused answers (reason, e.g. not_live, and detail, e.g.
+// SURVEY_CLOSED); true when there were any.
+const logRejected = (results: KioskSubmissionResult[]): boolean => {
+  const rejected = results.filter((r) => r.status === "rejected");
+  for (const r of rejected)
+    console.warn(`[kiosk] answer ${r.client_submission_id} rejected: ${r.reason}`, r.detail);
+  return rejected.length > 0;
 };
 
 // Appends to the persistent queue; returns its new length.
@@ -28,7 +31,9 @@ const store = (s: KioskSubmission) => {
 // up to 50, oldest first. A 200 settles every answer in the batch (accepted,
 // duplicate and rejected all leave the queue). Any other reply keeps the whole
 // batch for a retry with backoff; the client_submission_id makes a resend safe.
-export const useKioskQueue = (token: string | null, onUnpaired: () => void) => {
+// `onRejected`: an answer was refused (its survey closed, say), so the tablet's
+// config may be out of date.
+export const useKioskQueue = (token: string | null, onUnpaired: () => void, onRejected: () => void) => {
   const [pending, setPending] = useState(() => loadQueue().length);
   const flushing = useRef(false);
   // Sent by sendNow and not settled yet: the background flush leaves them out.
@@ -37,9 +42,11 @@ export const useKioskQueue = (token: string | null, onUnpaired: () => void) => {
   const backoff = useRef(RETRY_MIN_MS);
   const flushRef = useRef<() => void>(() => {});
   const onUnpairedRef = useRef(onUnpaired);
+  const onRejectedRef = useRef(onRejected);
 
   useEffect(() => {
     onUnpairedRef.current = onUnpaired;
+    onRejectedRef.current = onRejected;
   });
 
   const scheduleRetry = useCallback((ms: number) => {
@@ -76,8 +83,9 @@ export const useKioskQueue = (token: string | null, onUnpaired: () => void) => {
     try {
       const res = await postKioskSubmissions(token, batch);
       if (res.status === "ok") {
-        logRejected(res.data);
+        const rejected = logRejected(res.data);
         const rest = settle(new Set(batch.map((s) => s.client_submission_id)));
+        if (rejected) onRejectedRef.current();
         if (rest.some((s) => !inFlight.current.has(s.client_submission_id))) scheduleRetry(0);
       } else if (res.status === "unpaired") {
         onUnpairedRef.current();
@@ -125,8 +133,9 @@ export const useKioskQueue = (token: string | null, onUnpaired: () => void) => {
       try {
         const res = await postKioskSubmissions(token, [s], SEND_NOW_TIMEOUT_MS);
         if (res.status === "ok") {
-          logRejected(res.data);
+          const rejected = logRejected(res.data);
           settle(new Set([id]));
+          if (rejected) onRejectedRef.current();
           return res.data[0] ?? null;
         }
         if (res.status === "unpaired") onUnpairedRef.current();

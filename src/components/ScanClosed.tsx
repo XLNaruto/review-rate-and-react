@@ -7,13 +7,13 @@ type ScanClosedProps = {
   details?: Record<string, any>;
 };
 
-const formatWhen = (iso: unknown, withTime: boolean): string | null => {
+const formatWhen = (iso: unknown): string | null => {
   if (typeof iso !== "string" || !iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   return d.toLocaleString(undefined, {
     dateStyle: "medium",
-    ...(withTime ? { timeStyle: "short" } : {}),
+    timeStyle: "short",
   });
 };
 
@@ -33,19 +33,19 @@ const NEUTRAL = {
 const copyFor = (code: string, message: string, details?: Record<string, any>) => {
   if (NOT_ACCEPTING_CODES.has(code)) return NEUTRAL;
   if (code === "SURVEY_NOT_OPEN_YET") {
-    const when = formatWhen(details?.opens_at, true);
+    const when = formatWhen(details?.opens_at);
     return {
       heading: when ? `Opens ${when}` : "This survey isn't open yet",
       body: "Please come back once it opens.",
     };
   }
   if (code === "SURVEY_CLOSED") {
-    const when = formatWhen(details?.closes_at, false);
+    const when = formatWhen(details?.closes_at);
     return {
       heading: "This survey is closed",
       body: when
-        ? `This survey closed on ${when}.`
-        : "This survey is no longer taking responses.",
+        ? `It closed on ${when}. Thank you for your interest.`
+        : "It is no longer taking responses. Thank you for your interest.",
     };
   }
   return { heading: NEUTRAL.heading, body: message.trim() || NEUTRAL.body };

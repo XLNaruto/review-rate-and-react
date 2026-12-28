@@ -30,10 +30,11 @@ const TriviaResultScreen = ({ status, result, onDone, children, actions }: Props
     );
   }
 
+  // Refused (the survey closed, say): a neutral thanks, without claiming it was saved.
   if (status === "offline" || !result) {
     return (
       <KioskScreen>
-        <ExperienceHeader variant="thanks" title="Thanks!" description="Your answer was saved." />
+        <ExperienceHeader variant="thanks" title="Thanks!" description={status === "rejected" ? "" : "Your answer was saved."} />
         <KioskButton className="mt-auto" onClick={onDone}>
           Done
         </KioskButton>
