@@ -1,0 +1,164 @@
+# Admin app: Kiosks, read only (28 Dec 2026)
+
+Admins can now **see** every vendor's kiosks: the list, one kiosk, its slots, preview, versions, and a vendor's stats, week schedule, schedules table and settings. Admins **cannot change** anything: there is no add, edit, pair, unpair, command, publish, rollback or delete for admins. This works the same way as QR codes for admins.
+
+Each admin route returns the **same shape** as the vendor route it mirrors. For field meanings, see [frontend-guide.md](frontend-guide.md) §3. This doc covers only what is new or different for admins.
+
+## 1. Routes
+
+All routes are `GET`, under `/admin`, with `Authorization: Bearer <admin Cognito access token>`.
+
+### 1.1 Every vendor (new)
+
+| Route | Returns |
+|---|---|
+| `GET /admin/kiosks` | Every vendor's kiosks, newest first, with paging. Shape in §2. |
+
+### 1.2 One vendor
+
+| Route | Same as vendor route | Query |
+|---|---|---|
+| `GET /admin/vendors/:vendor_id/kiosks` | `GET /vendor/kiosks` (§3.1) | `at` (ISO time, optional) |
+| `GET /admin/vendors/:vendor_id/kiosks/stats` | `GET /vendor/kiosks/stats` (§3.1) | |
+| `GET /admin/vendors/:vendor_id/kiosks/schedule` | `GET /vendor/kiosks/schedule` | `from_date` (`YYYY-MM-DD`, optional; default this week's Monday) |
+| `GET /admin/vendors/:vendor_id/kiosks/schedules` | `GET /vendor/kiosks/schedules` | |
+| `GET /admin/vendors/:vendor_id/kiosks/settings` | `GET /vendor/kiosks/settings` (§3.1) | |
+
+If `vendor_id` does not exist, these routes return **404 `VENDOR_NOT_FOUND`**.
+
+### 1.3 One kiosk (any vendor)
+
+| Route | Same as vendor route | Query |
+|---|---|---|
+| `GET /admin/kiosks/:id` | `GET /vendor/kiosks/:id` | |
+| `GET /admin/kiosks/:id/items` | `GET /vendor/kiosks/:id/items` (§3.4) | |
+| `GET /admin/kiosks/:id/preview` | `GET /vendor/kiosks/:id/preview` (§3.5) | `from`, `to` (ISO times, optional; default the next 7 days) |
+| `GET /admin/kiosks/:id/versions` | `GET /vendor/kiosks/:id/versions` (§3.5) | |
+
+If the kiosk does not exist, these routes return **404 `KIOSK_NOT_FOUND`**.
+
+## 2. `GET /admin/kiosks`
+
+### Query
+
+| Param | Type | Notes |
+|---|---|---|
+| `vendor_id` | uuid | Only this vendor's kiosks. |
+| `location_id` | uuid | Only kiosks at this location. |
+| `status` | `active` \| `disabled` | |
+| `connection` | `unpaired` \| `online` \| `offline` | `online` = heartbeat in the last 3 minutes. `offline` = paired but quiet longer than that. `unpaired` = no tablet. |
+| `search` | string, 1–200 chars | Part of the kiosk's, vendor's **or** location's name, any case. |
+| `limit` | 1–100 | Default 20. |
+| `offset` | ≥ 0 | Default 0. |
+
+All filters are optional and can be combined. An unknown `vendor_id` here is **not** an error: the list is just empty (`total: 0`).
+
+### Response
+
+```json
+{
+  "total": 3,
+  "limit": 20,
+  "offset": 0,
+  "kiosks": [
+    {
+      "id": "5017a7a0-0000-4000-8000-000000000701",
+      "name": "Bowling Green time clock",
+      "status": "active",
+      "vendor": { "id": "5017a7a0-3f1e-4c2b-9a00-0000000000a1", "name": "Voltava (demo)" },
+      "location": { "id": "5017a7a0-0000-4000-8000-000000000101", "name": "Bowling Green" },
+      "connection": "online",
+      "device": {
+        "paired_at": "2026-12-27T10:00:00.000Z",
+        "last_seen_at": "2026-12-28T09:59:30.000Z",
+        "app_version": "1.4.0",
+        "battery_pct": null,
+        "queued_count": 0,
+        "pending_command": null,
+        "offline_alerted_at": null,
+        "config_version": 4
+      },
+      "live_version_id": "…",
+      "live_version": 4,
+      "device_up_to_date": true,
+      "created_at": "2026-12-22T04:15:56.978Z",
+      "updated_at": "2026-12-27T10:05:00.000Z"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `total` | How many kiosks match the filters, across all pages. Use it for the pager. |
+| `vendor`, `location` | Id and name, so the table needs no extra calls. |
+| `connection`, `device` | Same as the vendor list. `device` is `null` when unpaired. `battery_pct` is usually `null`: show nothing in that case. |
+| `live_version_id`, `live_version` | `null` = never published: show "Not published". Otherwise "v4 live". |
+| `device_up_to_date` | `true` when the tablet runs the live version. |
+
+This row is **lighter** than the vendor list row. It has no `settings`, `unpublished_changes`, `slots_on`, `slots_live` or `offline_alert_minutes`. For those, open the kiosk (`GET /admin/kiosks/:id`) or the vendor's list (`GET /admin/vendors/:vendor_id/kiosks`).
+
+## 3. What to build
+
+### 3.1 Kiosks page (all vendors)
+
+- A table from `GET /admin/kiosks`. Columns: Kiosk, Vendor, Location, Connection, Version ("v4 live" / "Not published"), Last seen (`device.last_seen_at`), Status.
+- Filters:
+  - Vendor dropdown: fill it from the existing `POST /admin/vendors/list`.
+  - Location dropdown: fill it from `GET /admin/locations?vendor_id=…`.
+  - Status, Connection, and a search box.
+- **Debounce** the search box (about 300 ms). Reset `offset` to 0 whenever a filter changes.
+- Clicking a row opens the kiosk detail (§3.3).
+- Refresh every 30–60 seconds while the page is open, so Connection stays current.
+
+### 3.2 Vendor detail page: Kiosks tab
+
+Use the per-vendor routes (§1.2) to show what the vendor sees on their Kiosks page: header stats, the kiosk list, the "applies to all kiosks" settings card, the week schedule and the schedules table. Reuse the vendor app's components where possible, since the shapes are the same.
+
+### 3.3 Kiosk detail
+
+Use `GET /admin/kiosks/:id`, plus `/items`, `/preview` and `/versions`. Show the same information as the vendor kiosk page.
+
+### 3.4 Read only: hide every action
+
+The admin app must **not** show any button that changes a kiosk: Add Kiosk, Edit, Delete, Pair / pairing code, Unpair, Disable / Enable, remote commands (Reload, Restart…), slot editing, Publish, Rollback, or editing the settings card or schedules. Admin has no route for these. If one is called anyway, the API returns 404 (route not found).
+
+If you reuse vendor components, pass a `readOnly` flag (or similar) that hides these controls. Don't disable the buttons: hide them.
+
+## 4. Errors
+
+Same error body as everywhere: `{ "error": "CODE", "message": "…", "details": { } }`. Branch on `error`.
+
+| Status | `error` | When | What to show |
+|---|---|---|---|
+| 404 | `VENDOR_NOT_FOUND` | Per-vendor route (§1.2) with an unknown `vendor_id` | "Vendor not found" with a link back to the vendors list |
+| 404 | `KIOSK_NOT_FOUND` | Kiosk route (§1.3) with an unknown id, or a deleted kiosk | "Kiosk not found" with a link back to the Kiosks page |
+| 403 | `KIOSK_FORBIDDEN` | The admin lacks `admin:kiosk:view` | "You don't have access to kiosks". Today every admin role has it, so this should not happen. |
+| 400 | `VALIDATION_ERROR` | Bad query, for example `limit=500` or a `vendor_id` that is not a uuid | Usually a frontend bug: check the params |
+
+## 5. Local testing
+
+1. Start the API on the local database (see [frontend-guide.md](frontend-guide.md) §1.1):
+
+   ```bash
+   DATABASE_URL=postgres://$USER@localhost:5432/rate_and_react_local PGSSLMODE=disable \
+     corepack pnpm -F @rate-and-react/api dev
+   ```
+
+2. Admin routes need an admin Cognito token from the **dev admin pool**. The local database has no `admins` rows, so the first call returns **403 `ADMIN_NOT_PROVISIONED`**. Take `sub` from your access token's payload and add yourself:
+
+   ```sql
+   -- psql -h localhost -d rate_and_react_local
+   INSERT INTO admins (cognito_sub, email, display_name, role, status)
+   VALUES ('<your cognito sub>', '<your email>', 'Local admin', 'admin', 'active');
+   ```
+
+3. Try it:
+   - `GET http://localhost:3000/admin/kiosks`: returns the 3 Voltava kiosks.
+   - `GET http://localhost:3000/admin/kiosks?search=plant`: returns Plant 2 and Plant 3.
+   - `GET http://localhost:3000/admin/vendors/5017a7a0-3f1e-4c2b-9a00-0000000000a1/kiosks/stats`: returns Voltava's stats.
+   - `GET http://localhost:3000/admin/vendors/00000000-0000-4000-8000-000000000000/kiosks`: returns 404 `VENDOR_NOT_FOUND`.
+
+4. Swagger: `http://localhost:3000/admin/docs`, tag **kiosks**.
+
+The Voltava kiosks start unpaired and unpublished. To see `online` and "v1 live", pair and publish one from the vendor app first (see [frontend-guide.md](frontend-guide.md) §3.3 and §3.5).
