@@ -898,9 +898,9 @@ const SurveyForm = ({
             {!hideQuestionNumber && (
               <p className="font-bold text-[14px] mb-2">Question {idx + 1}</p>
             )}
-            <p id={promptId} className="text-placeholder text-[14px] mb-4">
+            <p id={promptId} className="text-black font-bold text-[14px] mb-4">
               {q.text}
-              <span className="text-red-500 ml-0.5">*</span>
+              <span className="text-red-500 font-normal ml-0.5">*</span>
             </p>
 
             {q.type === "multiple_choice" && (
