@@ -142,7 +142,7 @@ Check in this exact order. Stop at the first match.
 | NFC tap (within 2 minutes of the sale) | Single-use | Exact |
 | Customer display or tablet | Single-use | Exact |
 | Square Online redirect | Single-use | Exact |
-| Exit tablet (off by default) | Customer picks their order | Exact |
+| Kiosk QR | Same link for the whole location, plus receipt number; opens on the customer's phone | Exact with a receipt number |
 | Counter or device QR | Place and time | Likely |
 | Table QR | Ticket name and time | Likely |
 
@@ -179,7 +179,7 @@ The page must work at 320 px wide, have tap targets of at least 44 px, and be la
 
 ## 7. Linking a reaction to an order
 
-1. **Try exact first:** signed token, receipt number or exit-tablet choice.
+1. **Try exact first:** signed token or receipt number.
 2. **Then likely:** same location, same device, counter or ticket name, within the time window.
 3. **Several possible orders:** choose the closest payment time and lower the confidence.
 4. **Below 50% confidence:** do not link.
@@ -231,7 +231,7 @@ Any refund or credit is made in Square by the vendor, because we never write to 
 
 ## 10. API endpoints
 
-Names are proposals from the spec. Agree on them with the backend team.
+These are the names in the client's spec. **To build the APIs, use [SQUARE_API.md](SQUARE_API.md)**, which matches the current screens and includes the receipt number check.
 
 | Endpoint | Purpose |
 |---|---|
@@ -256,7 +256,7 @@ Names are proposals from the spec. Agree on them with the backend team.
 
 **Main Square events:** `payment.updated`, `order.updated`, `order.fulfillment.updated`, `refund.created`, `refund.updated`, `catalog.version.updated`, `customer.deleted`, `oauth.authorization.revoked`.
 
-The spec does not define an endpoint for the receipt number check. The backend team needs to add one.
+The spec does not define an endpoint for the receipt number check; see [SQUARE_API.md](SQUARE_API.md#32-check-a-receipt-number).
 
 ## 11. Work by project and build order
 

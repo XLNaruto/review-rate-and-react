@@ -15,6 +15,7 @@ const NotFound = lazy(() => import("./pages/notfound/NotFound"));
 const SendLink = lazy(() => import("./pages/link/SendLink"));
 const SquareReceipt = lazy(() => import("./pages/square/SquareReceipt"));
 const Kiosk = lazy(() => import("./pages/kiosk/Kiosk"));
+const LocationQr = lazy(() => import("./pages/kiosk/LocationQr"));
 
 // Layout of the QR review pages (unchanged by kiosk mode).
 const SiteLayout = () => (
@@ -45,6 +46,17 @@ const App = () => {
             <Suspense fallback={null}>
               <Kiosk />
             </Suspense>
+          }
+        />
+        {/* Kiosk screen with one Square store's QR code. */}
+        <Route
+          path="/kiosk/:locationCode"
+          element={
+            <PageErrorBoundary>
+              <Suspense fallback={null}>
+                <LocationQr />
+              </Suspense>
+            </PageErrorBoundary>
           }
         />
         <Route element={<SiteLayout />}>
