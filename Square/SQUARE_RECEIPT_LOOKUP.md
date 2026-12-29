@@ -169,7 +169,7 @@ The products come from `GET /v2/catalog/list?types=ITEM`, which needs the extra 
 3. Run `npm run square:test-sale`. It creates a paid order and prints the receipt number.
 4. Open `/s/L014` and enter that receipt number.
 
-**Review without a receipt** lists the products in your Sandbox item library. The test sale does not add any, so create a few items in the Sandbox Dashboard first. With no items, customers can review only their visit.
+**Review without a receipt** lists the products in your Sandbox item library. The test sale uses up to three products from that library. If the library is empty, it first adds three sample products (Latte, Turkey sandwich and Cold brew).
 
 `SQUARE_LOCATION_ID` is optional. Without it, the main Sandbox store is used. Without a token, the page uses dummy data.
 
