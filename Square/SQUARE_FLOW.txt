@@ -31,15 +31,12 @@ flowchart TD
     E --> W[Square sends the sale to the backend]
     E --> F[Customer scans and opens /s/code]
     K --> F
-    F --> G{Has a receipt?}
-    G -- Yes --> H[Types the receipt number]
+    F --> H[Types the receipt number]
     H --> H1[Backend finds the sale]
     H1 --> I[Picks the whole purchase or one product]
-    G -- No --> I2[Picks the visit or any product]
     I --> J[Reaction, strength, reason, comment]
-    I2 --> J
     J --> S[Backend saves the review]
-    S --> V[Reviews with a receipt show in Insights and Cases]
+    S --> V[Reviews show in Insights and Cases]
 ```
 
 ## 3. What works today
@@ -148,6 +145,7 @@ sequenceDiagram
 
 - The receipt number is needed because Square prints **the same QR on every receipt** of a location. The QR gives the store, and the number gives the sale.
 - One receipt can give **several reviews**: one for the whole purchase and one per product. Each is a separate API 4 call with the same session token.
+- Each of them can be reviewed **once per receipt, on any device**. What is already reviewed shows as "Reviewed" (`session.reviewed` in API 2).
 - After a product, the customer returns to the list while products are left. After the whole purchase, they go to Thank you, where they can still review a product.
 - The comment screen sends the review. Closing the page earlier saves nothing.
 
@@ -161,13 +159,7 @@ sequenceDiagram
 
 ### 5.2 Customer without a receipt
 
-They tap **Review without a receipt**. API 3 returns a session with **all** products of the store. The other screens are the same, except that:
-
-- "Whole purchase" becomes "Your visit", and the reasons are different
-- there is no "Verified purchase" label, and no points
-- the review has no sale, so Insights and Cases do not show it
-
-The client's PDFs do not include this path. Wait for their yes before you build API 3.
+Not possible. The client decided against it, so there is no button and no API 3.
 
 ### 5.3 Kiosk
 
@@ -203,10 +195,10 @@ The kiosk calls API 1 and shows a QR of `/s/{code}`. The customer reviews on **t
 |---|---|---|
 | 1 | APIs 5–11 and 15, import | The vendor connects and sees sales |
 | 2 | API 12 and store codes | Settings are kept, and each location has its own link |
-| 3 | APIs 1–4 | Customers' reviews are saved |
+| 3 | APIs 1, 2 and 4 | Customers' reviews are saved |
 | 4 | APIs 13–14 | The vendor sees reviews and cases |
 
-Before step 3, get answers to the open questions in [SQUARE_API.md, section 9](SQUARE_API.md#9-decide-before-building). The first three change APIs 2 to 4.
+Before step 3, get answers to the open questions in [SQUARE_API.md, section 9](SQUARE_API.md#9-decide-before-building). The first three are decided.
 
 **Code to copy from:**
 

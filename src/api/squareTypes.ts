@@ -6,22 +6,23 @@ export type SquareItem = {
   /** Size, modifiers and so on. */
   note: string | null;
   quantity: number;
-  /** For the whole line, not each. null when a store product has several prices. */
-  total_cents: number | null;
+  /** For the whole line, not each. */
+  total_cents: number;
 };
 
 /**
- * One verified purchase, or a visit without a receipt. The whole purchase (or
- * visit) and each item take one review.
+ * One verified purchase. The whole purchase and each item take one review per
+ * receipt, whichever device sends it.
  */
 export type SquareSession = {
   token: string;
-  /** null without a receipt: reviews are then unverified and items are the store's products. */
-  total_cents: number | null;
+  total_cents: number;
   items: SquareItem[];
+  /** Item ids already reviewed, on any device; null stands for the whole purchase. */
+  reviewed: (string | null)[];
 };
 
 export type ReceiptClosedReason = "answered" | "expired" | "closed";
 
 /** A sale found by its receipt number. */
-export type SquareSale = SquareSession & { state: "open" | ReceiptClosedReason };
+export type SquareSale = Omit<SquareSession, "reviewed"> & { state: "open" | ReceiptClosedReason };

@@ -114,7 +114,8 @@ Send `total_cents` only after the backend answers `need_total`.
       { "id": "LINE_UID_1", "name": "Latte", "note": null, "quantity": 1, "total_cents": 525 },
       { "id": "LINE_UID_2", "name": "Turkey sandwich", "note": null, "quantity": 1, "total_cents": 950 },
       { "id": "LINE_UID_3", "name": "Cold brew", "note": "Oat milk", "quantity": 1, "total_cents": 535 }
-    ]
+    ],
+    "reviewed": []
   }
 }
 ```
@@ -134,26 +135,7 @@ On the frontend, these types are in `src/api/square.ts` and `src/api/squareTypes
 
 ### Customers without a receipt
 
-A customer who bought nothing can tap **Review without a receipt**. They can review their visit or any product the store sells. This endpoint is also a **proposal**:
-
-```http
-POST /v1/visit/start
-```
-
-```json
-{ "location": "L014" }
-```
-
-It returns the same `session` as above, with `total_cents` set to `null` and the store's products in `items`. A product's `total_cents` is `null` when it has several prices.
-
-| Rule | Reason |
-|---|---|
-| Save these reviews with `verified_purchase: false` | The spec keeps a reaction without a matching sale as unverified |
-| Give no points | Otherwise anyone with the link could collect points |
-| Limit reviews per device and per IP | There is no receipt to stop repeats |
-| Let reports include or exclude them | Verified results stay clean |
-
-The products come from `GET /v2/catalog/list?types=ITEM`, which needs the extra permission `ITEMS_READ`. The backend should save a copy and leave out products that the store doesn't sell.
+They cannot review. The client decided against it.
 
 ## 6. Test in Sandbox
 
@@ -169,7 +151,7 @@ The products come from `GET /v2/catalog/list?types=ITEM`, which needs the extra 
 3. Run `npm run square:test-sale`. It creates a paid order and prints the receipt number.
 4. Open `/s/L014` and enter that receipt number.
 
-**Review without a receipt** lists the products in your Sandbox item library. The test sale uses up to three products from that library. If the library is empty, it first adds three sample products (Latte, Turkey sandwich and Cold brew).
+The test sale uses up to three products from your Sandbox item library. If the library is empty, it first adds three sample products (Latte, Turkey sandwich and Cold brew).
 
 `SQUARE_LOCATION_ID` is optional. Without it, the main Sandbox store is used. Without a token, the page uses dummy data.
 
@@ -221,13 +203,12 @@ The amount must equal the order total. `cnon:card-nonce-ok` is Square's test car
 - [ ] A full refund closes the receipt
 - [ ] A product with quantity 2 or more shows the right quantity and price
 - [ ] A custom amount without a name still displays
-- [ ] A review without a receipt is saved as unverified and gives no points
 - [ ] The same webhook sent twice saves one sale
 
 ## 7. Confirm with the client
 
-- **Several reviews per receipt:** the Square spec allows one reaction per receipt. The current design allows one for the whole purchase and one for each product.
-- **Reviews without a receipt:** the spec asks for a receipt number on this page. Is the client happy to accept unverified reviews here?
+- **Several reviews per receipt – decided:** one for the whole purchase and one for each product, per receipt, on any device.
+- **Reviews without a receipt – decided:** no.
 - **Points:** given once per receipt, or once per review?
 
 ## Square docs

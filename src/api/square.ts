@@ -1,5 +1,5 @@
-import { DEMO_LOCATIONS, DEMO_PRODUCTS, DEMO_RECEIPTS } from "../data/squareDemo";
-import type { ReceiptClosedReason, SquareItem, SquareSale, SquareSession } from "./squareTypes";
+import { DEMO_LOCATIONS, DEMO_RECEIPTS } from "../data/squareDemo";
+import type { ReceiptClosedReason, SquareSale, SquareSession } from "./squareTypes";
 
 export type * from "./squareTypes";
 
@@ -27,9 +27,6 @@ export type SquareLocation = {
   drivers: string[];
   /** Reasons offered when reviewing one product. */
   item_drivers: string[];
-  /** The same two lists for customers without a receipt, who may not have bought anything. */
-  visit_drivers: string[];
-  visit_item_drivers: string[];
   privacy_mode: SquarePrivacyMode;
   /** null when rewards are off. */
   reward_points: number | null;
@@ -43,7 +40,7 @@ export type ReceiptResult =
   | { status: ReceiptClosedReason };
 
 export type SquareAnswer = {
-  /** null when the review is for the whole purchase or visit. */
+  /** null when the review is for the whole purchase. */
   item_id: string | null;
   reaction_id: string;
   strength: number;
@@ -58,7 +55,6 @@ const PAUSE_MS = 15 * 60 * 1000;
 // The backend will keep these; here they reset on page reload.
 let wrongTries = 0;
 let pausedUntil = 0;
-let visits = 0;
 const openSales = new Map<string, SquareSale>();
 const reviewedByToken = new Map<string, Set<string | null>>();
 
@@ -117,20 +113,13 @@ export const verifyReceipt = async (
   openSales.set(sale.token, sale);
   return {
     status: "ok",
-    session: { token: sale.token, total_cents: sale.total_cents, items: sale.items },
+    session: {
+      token: sale.token,
+      total_cents: sale.total_cents,
+      items: sale.items,
+      reviewed: [...(reviewedByToken.get(sale.token) ?? [])],
+    },
   };
-};
-
-/** For customers without a receipt: they can review their visit or any product the store sells. */
-export const startVisit = async (code: string): Promise<SquareSession> => {
-  if (!SANDBOX) await wait();
-  const items = SANDBOX
-    ? await fromSandbox<SquareItem[]>("/products")
-    : (DEMO_PRODUCTS[code.toUpperCase()] ?? []);
-  visits += 1;
-  const session = { token: `visit-${visits}`, total_cents: null, items };
-  openSales.set(session.token, { ...session, state: "open" });
-  return session;
 };
 
 export const submitSquareReaction = async (

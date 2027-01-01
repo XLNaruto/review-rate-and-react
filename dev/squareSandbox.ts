@@ -33,15 +33,6 @@ type LineItem = {
   gross_sales_money?: Money;
   total_money?: Money;
 };
-type CatalogItem = {
-  id: string;
-  is_deleted?: boolean;
-  item_data?: {
-    name?: string;
-    is_archived?: boolean;
-    variations?: { item_variation_data?: { price_money?: Money } }[];
-  };
-};
 
 // The parts of Square's answers used here.
 type SquareBody = {
@@ -49,7 +40,6 @@ type SquareBody = {
   location?: { name?: string; business_name?: string };
   payments?: Payment[];
   cursor?: string;
-  objects?: CatalogItem[];
   order?: { line_items?: LineItem[] };
 };
 
@@ -66,18 +56,6 @@ const toItem = (line: LineItem, index: number): SquareItem => {
     note: details.join(", ") || null,
     quantity: Number(line.quantity),
     total_cents: line.gross_sales_money?.amount ?? line.total_money?.amount ?? 0,
-  };
-};
-
-const toProduct = ({ id, item_data }: CatalogItem): SquareItem => {
-  const prices = new Set(item_data?.variations?.map((v) => v.item_variation_data?.price_money?.amount));
-  const [price] = prices;
-  return {
-    id,
-    name: item_data?.name || "Unnamed product",
-    note: null,
-    quantity: 1,
-    total_cents: prices.size === 1 ? (price ?? null) : null,
   };
 };
 
@@ -140,20 +118,6 @@ export const squareSandbox = ({ live, token, locationId }: Options): Plugin => {
     );
   };
 
-  // Every product in the account, whichever store sells it: enough for testing.
-  const getProducts = async (): Promise<SquareItem[]> => {
-    const items: CatalogItem[] = [];
-    let cursor: string | undefined;
-    do {
-      const query = new URLSearchParams({ types: "ITEM" });
-      if (cursor) query.set("cursor", cursor);
-      const page = await square(`/v2/catalog/list?${query}`);
-      items.push(...(page.objects ?? []));
-      cursor = page.cursor;
-    } while (cursor);
-    return items.filter((i) => !i.is_deleted && !i.item_data?.is_archived).map(toProduct);
-  };
-
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     res.setHeader("Content-Type", "application/json");
@@ -169,7 +133,6 @@ export const squareSandbox = ({ live, token, locationId }: Options): Plugin => {
       if (url.pathname === "/location") data = await getLocation();
       else if (url.pathname === "/sales")
         data = await findSales((url.searchParams.get("receipt_number") ?? "").toUpperCase());
-      else if (url.pathname === "/products") data = await getProducts();
       else res.statusCode = 404;
       res.end(JSON.stringify(data ?? null));
     } catch (e) {

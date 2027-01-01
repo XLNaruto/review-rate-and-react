@@ -18,8 +18,6 @@ export type SquareReview = {
 
 type Props = {
   business: string;
-  /** false for a visit without a receipt. */
-  verified: boolean;
   reviews: SquareReview[];
   rewardPoints: number | null;
   privacyMode: SquarePrivacyMode;
@@ -27,17 +25,17 @@ type Props = {
   onReviewMore?: () => void;
 };
 
-const ThanksScreen = ({ business, verified, reviews, rewardPoints, privacyMode, onReviewMore }: Props) => (
+const ThanksScreen = ({ business, reviews, rewardPoints, privacyMode, onReviewMore }: Props) => (
   <SquareScreen
     business={business}
-    eyebrow={verified && (
+    eyebrow={
       <p className="self-start mb-3 flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1.5 text-[14px] font-semibold text-success">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden className="w-4 h-4">
           <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         Verified purchase
       </p>
-    )}
+    }
     title="Thank you."
     description={reviews.length === 1 ? "Your review was sent." : `Your ${reviews.length} reviews were sent.`}
   >
@@ -56,8 +54,8 @@ const ThanksScreen = ({ business, verified, reviews, rewardPoints, privacyMode, 
         </li>
       ))}
     </ul>
-    {/* Points need a real purchase and a known member, so they never show in Anonymous mode. */}
-    {verified && rewardPoints !== null && privacyMode !== "anonymous" && (
+    {/* Points need a known member, so they never show in Anonymous mode. */}
+    {rewardPoints !== null && privacyMode !== "anonymous" && (
       <p className="mt-5 rounded-2xl bg-brand/10 px-4 py-3 text-[16px] font-bold text-brand animate-pop">
         +{rewardPoints} Rate + React points
       </p>

@@ -25,9 +25,13 @@ const Flow = ({ location }: { location: SquareLocation }) => {
   const [step, setStep] = useState<Step>("receipt");
   const [closed, setClosed] = useState<ReceiptClosedReason | null>(null);
   const [session, setSession] = useState<SquareSession | null>(null);
-  // The item being reviewed; null is the whole purchase or visit.
+  // The item being reviewed; null is the whole purchase.
   const [itemId, setItemId] = useState<string | null>(null);
+  // Sent from this page, for the thank-you screen.
   const [reviews, setReviews] = useState<SquareReview[]>([]);
+  // Everything taken on this receipt, also by other devices.
+  const [reviewed, setReviewed] = useState<(string | null)[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [reactionId, setReactionId] = useState<string | null>(null);
   const [strength, setStrength] = useState<number | null>(null);
   const [driver, setDriver] = useState<string | null>(null);
@@ -39,13 +43,7 @@ const Flow = ({ location }: { location: SquareLocation }) => {
   const reaction = location.reactions.find((r) => r.id === reactionId);
 
   const item = session?.items.find((i) => i.id === itemId);
-  // Without a receipt there is no purchase to tie the answers to.
-  const verified = session !== null && session.total_cents !== null;
-  const target = item?.name ?? (verified ? "Whole purchase" : "Your visit");
-  const drivers = verified
-    ? { whole: location.drivers, item: location.item_drivers }
-    : { whole: location.visit_drivers, item: location.visit_item_drivers };
-  const reviewed = reviews.map((r) => r.itemId);
+  const target = item?.name ?? "Whole purchase";
 
   const clearAnswers = () => {
     setReactionId(null);
@@ -59,6 +57,7 @@ const Flow = ({ location }: { location: SquareLocation }) => {
     // Going back and picking the same thing keeps the answers so far.
     if (id !== itemId) clearAnswers();
     setItemId(id);
+    setNotice(null);
     setStep("reaction");
   };
 
@@ -67,6 +66,8 @@ const Flow = ({ location }: { location: SquareLocation }) => {
     setSession(null);
     setItemId(null);
     setReviews([]);
+    setReviewed([]);
+    setNotice(null);
     clearAnswers();
     setStep("receipt");
   };
@@ -83,13 +84,20 @@ const Flow = ({ location }: { location: SquareLocation }) => {
         driver,
         comment: text,
       });
+      const taken = [...reviewed, itemId];
+      const productsLeft = session.items.some((i) => !taken.includes(i.id));
       if (result.status === "ok") {
-        const all = [...reviews, { itemId, target, reaction, strength }];
-        setReviews(all);
+        setReviews([...reviews, { itemId, target, reaction, strength }]);
+        setReviewed(taken);
         clearAnswers();
-        // Back to the list while products are left, unless the whole purchase or visit was reviewed.
-        const productsLeft = session.items.some((i) => all.every((r) => r.itemId !== i.id));
+        // Back to the list while products are left, unless the whole purchase was reviewed.
         setStep(itemId !== null && productsLeft ? "items" : "thanks");
+      } else if (result.status === "answered" && (productsLeft || !taken.includes(null))) {
+        // Another device was first with this one; the rest of the receipt is still open.
+        setReviewed(taken);
+        clearAnswers();
+        setNotice(`${target} already has a review. You can pick something else.`);
+        setStep("items");
       } else setClosed(result.status);
     } catch {
       setError("Your answer wasn't sent. Please try again.");
@@ -104,9 +112,9 @@ const Flow = ({ location }: { location: SquareLocation }) => {
     return (
       <ReceiptScreen
         business={business}
-        locationCode={location.code}
         onVerified={(s) => {
           setSession(s);
+          setReviewed(s.reviewed);
           setStep("items");
         }}
         onClosed={setClosed}
@@ -120,9 +128,9 @@ const Flow = ({ location }: { location: SquareLocation }) => {
         totalCents={session.total_cents}
         items={session.items}
         reviewed={reviewed}
+        notice={notice}
         onSelect={startReview}
         onFinish={reviews.length > 0 ? () => setStep("thanks") : undefined}
-        onBack={!verified && reviews.length === 0 ? restart : undefined}
       />
     );
 
@@ -130,7 +138,6 @@ const Flow = ({ location }: { location: SquareLocation }) => {
     return (
       <ThanksScreen
         business={business}
-        verified={verified}
         reviews={reviews}
         rewardPoints={location.reward_points}
         privacyMode={location.privacy_mode}
@@ -178,7 +185,7 @@ const Flow = ({ location }: { location: SquareLocation }) => {
       <DriverScreen
         business={business}
         target={target}
-        drivers={item ? drivers.item : drivers.whole}
+        drivers={item ? location.item_drivers : location.drivers}
         value={driver}
         onSelect={(d) => {
           setDriver(d);
@@ -236,7 +243,7 @@ const OpenLocation = ({ code }: { code: string }) => {
 
 // /s/:locationCode — the static link on a Square receipt. It names the store
 // only; the customer proves the purchase with the
-// receipt number, or continues without one.
+// receipt number.
 const SquareReceipt = () => {
   const { locationCode = "" } = useParams<{ locationCode: string }>();
   return <OpenLocation key={locationCode} code={locationCode} />;

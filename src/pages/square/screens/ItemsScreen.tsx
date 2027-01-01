@@ -12,7 +12,7 @@ const Row = ({
 }: {
   title: string;
   detail: string | null;
-  price: string | null;
+  price: string;
   done: boolean;
   highlight?: boolean;
   onClick: () => void;
@@ -35,7 +35,7 @@ const Row = ({
       </span>
     ) : (
       <>
-        {price && <span className="shrink-0 text-[15px] text-muted-dark">{price}</span>}
+        <span className="shrink-0 text-[15px] text-muted-dark">{price}</span>
         <svg viewBox="0 0 24 24" fill="none" aria-hidden className="w-4 h-4 shrink-0 text-muted-dark">
           <path d="M9 5l7 7-7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -46,63 +46,48 @@ const Row = ({
 
 type Props = {
   business: string;
-  /** null for a visit without a receipt. */
-  totalCents: number | null;
+  totalCents: number;
   items: SquareItem[];
-  /** Item ids already reviewed; null stands for the whole purchase or visit. */
+  /** Item ids already reviewed, on any device; null stands for the whole purchase. */
   reviewed: (string | null)[];
+  notice: string | null;
   onSelect: (itemId: string | null) => void;
   /** Set once something has been reviewed. */
   onFinish?: () => void;
-  onBack?: () => void;
 };
 
-const ItemsScreen = ({ business, totalCents, items, reviewed, onSelect, onFinish, onBack }: Props) => (
+const ItemsScreen = ({ business, totalCents, items, reviewed, notice, onSelect, onFinish }: Props) => (
   <SquareScreen
     business={business}
     eyebrow={
       <p className="mb-1 text-[15px] text-muted-dark">
-        {totalCents === null ? "No receipt" : `Payment complete · ${formatCents(totalCents)}`}
+        Payment complete · {formatCents(totalCents)}
       </p>
     }
     title="What would you like to review?"
-    description={
-      totalCents !== null
-        ? "Review the whole purchase, or pick a product."
-        : items.length > 0
-          ? "Review your visit, or pick a product."
-          : "Tell us about your visit."
-    }
-    onBack={onBack}
+    description="Review the whole purchase, or pick a product."
   >
+    <div role="status" className="empty:hidden mt-4 rounded-2xl bg-surface px-4 py-3 text-[15px]">
+      {notice}
+    </div>
     <div className="mt-5">
       <Row
-        title={totalCents === null ? "Your visit" : "Whole purchase"}
-        detail={
-          totalCents === null
-            ? "Staff, prices, atmosphere and more"
-            : items.length === 1
-              ? "1 product"
-              : `${items.length} products`
-        }
-        price={totalCents === null ? null : formatCents(totalCents)}
+        title="Whole purchase"
+        detail={items.length === 1 ? "1 product" : `${items.length} products`}
+        price={formatCents(totalCents)}
         done={reviewed.includes(null)}
         highlight
         onClick={() => onSelect(null)}
       />
     </div>
-    {items.length > 0 && (
-      <h2 className="mt-6 mb-2 text-[15px] font-semibold">
-        {totalCents === null ? "Products in this store" : "Products you bought"}
-      </h2>
-    )}
+    {items.length > 0 && <h2 className="mt-6 mb-2 text-[15px] font-semibold">Products you bought</h2>}
     <div className="flex flex-col gap-2">
       {items.map((item) => (
         <Row
           key={item.id}
           title={item.quantity > 1 ? `${item.quantity} × ${item.name}` : item.name}
           detail={item.note}
-          price={item.total_cents === null ? null : formatCents(item.total_cents)}
+          price={formatCents(item.total_cents)}
           done={reviewed.includes(item.id)}
           onClick={() => onSelect(item.id)}
         />

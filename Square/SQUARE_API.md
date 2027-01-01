@@ -7,9 +7,18 @@ For the **backend developer**. These are the APIs the current Square screens nee
 - **Your API's Swagger page** is at `https://api.dev.rateandreact.com/docs`. We have not compared this file with it. The vendor panel already uses `GET /vendor/locations` for the Rate + React locations, so no new API is needed for those.
 - "Spec p.9" is the page number printed in `Rate_React_Square_POS_Complete_Spec.pdf`.
 
+### Changed on 1 January 2027
+
+| Section | Change |
+|---|---|
+| [4.1](#41-connect-and-disconnect), [5.1](#51-set-up-the-square-app) | The callback is now `GET /public/square/oauth/callback`. `connect` sets a cookie that the callback checks |
+| [5.4](#54-webhook) | The webhook is now `POST /public/square/webhook` |
+| [3.3](#33-removed-review-without-a-receipt) | API 3 is removed, and so are `visit_drivers` and `visit_item_drivers` in API 1 |
+| [3.2](#32-check-a-receipt-number), [3.4](#34-save-a-review) | One review for the whole purchase and one per product **per receipt**, on any device. **New field to add:** `session.reviewed` |
+
 ### Changed on 30 December 2026
 
-There are still 15 APIs, and no request or response field changed. These parts are new or different:
+There were still 15 APIs, and no request or response field changed. These parts are new or different:
 
 | Section | Change |
 |---|---|
@@ -41,11 +50,11 @@ There are still 15 APIs, and no request or response field changed. These parts a
 |---|---|---|---|
 | 1 | [`GET public/square/stores/{code}`](#31-get-a-store) | Review page, kiosk QR | 3 |
 | 2 | [`POST public/square/stores/{code}/receipts/verify`](#32-check-a-receipt-number) | Receipt number screen | 3 |
-| 3 | [`POST public/square/stores/{code}/visits`](#33-start-a-review-without-a-receipt) | "Review without a receipt" | 3 |
+| 3 | [Removed](#33-removed-review-without-a-receipt) | – | – |
 | 4 | [`POST public/square/reviews`](#34-save-a-review) | Send button | 3 |
 | 5 | [`GET /vendor/square/connection`](#41-connect-and-disconnect) | Every Square tab, API & Integration page | 1 |
 | 6 | [`POST /vendor/square/connect`](#41-connect-and-disconnect) | Connect, Re-authorize | 1 |
-| 7 | [`GET /square/oauth/callback`](#41-connect-and-disconnect) | Square sends the vendor back here | 1 |
+| 7 | [`GET /public/square/oauth/callback`](#41-connect-and-disconnect) | Square sends the vendor back here | 1 |
 | 8 | [`DELETE /vendor/square/connection`](#41-connect-and-disconnect) | Disconnect button | 1 |
 | 9 | [`GET /vendor/square/account`](#42-get-the-account) | Connection, Locations, Invites | 1 |
 | 10 | [`GET /vendor/square/items`](#43-get-the-items) | Products, Campaign rules, Insights | 1 |
@@ -53,7 +62,7 @@ There are still 15 APIs, and no request or response field changed. These parts a
 | 12 | [`GET` and `PATCH /vendor/square/settings`](#45-get-and-save-the-settings) | Locations, Products, Invites, Rules, Cases | 2 |
 | 13 | [`GET /vendor/square/answers`](#46-get-the-answers) | Insights, Cases | 4 |
 | 14 | [`PATCH /vendor/square/answers/{id}`](#47-mark-a-case-as-handled) | "Mark as handled" | 4 |
-| 15 | [`POST /webhooks/square`](#54-webhook) | Square itself | 1 |
+| 15 | [`POST /public/square/webhook`](#54-webhook) | Square itself | 1 |
 
 **Steps, in build order**
 
@@ -86,7 +95,7 @@ There are still 15 APIs, and no request or response field changed. These parts a
 ```
 Scan QR (receipt or kiosk) → /s/L014
   → 1. Get the store
-  → 2. Check the receipt number     or   3. Start without a receipt
+  → 2. Check the receipt number
   → 4. Save a review  (once for the whole purchase, once per product)
 ```
 
@@ -117,8 +126,6 @@ The kiosk only shows a QR code of `/s/{code}`. It needs API 1 and nothing else. 
   ],
   "drivers": ["Food quality", "Wait time", "Other"],
   "item_drivers": ["Taste", "Freshness", "Other"],
-  "visit_drivers": ["Staff friendliness", "Prices", "Other"],
-  "visit_item_drivers": ["Price", "Availability", "Other"],
   "privacy_mode": "confidential",
   "reward_points": null
 }
@@ -131,11 +138,10 @@ The kiosk only shows a QR code of `/s/{code}`. It needs API 1 and nothing else. 
 | `reactions[].feeling` | Completes "How strongly did you feel …?", for example "frustrated". Not in the library today; use the label in lower case until it is |
 | `drivers` | Reasons for the whole purchase, from the vendor's campaign rule |
 | `item_drivers` | Reasons for one product |
-| `visit_drivers`, `visit_item_drivers` | The same two lists for a customer without a receipt |
 | `privacy_mode` | `anonymous`, `confidential` (default) or `identifiable` |
 | `reward_points` | `null` when rewards are off (default) |
 
-The vendor panel has no setting yet for the last three driver lists. Until it does, return a default list for the vendor's industry.
+The vendor panel has no setting yet for `item_drivers`. Until it does, return a default list for the vendor's industry.
 
 | Error | When |
 |---|---|
@@ -191,38 +197,22 @@ The vendor panel has no setting yet for the last three driver lists. Until it do
         "quantity": 1,
         "total_cents": 525
       }
-    ]
+    ],
+    "reviewed": [null, "line-1"]
   }
 }
 ```
 
+- `reviewed`: **new.** What already has a review on this receipt, from any device: `items[].id` values, and `null` for the whole purchase. `[]` when there is none. The page shows these as "Reviewed". Without this field, a second customer would answer every question and only then get `409`.
 - `token`: random and hard to guess. The backend keeps which payment it belongs to.
 - `items[].id`: the line on the order. The backend must also remember the line's Square product, so that the review counts for the right product.
 - `items[].total_cents`: price of the whole line before discount and tax, as printed on the receipt.
-- `answered` means there is nothing left to review: the whole purchase and every product already have a review.
+- `answered` means there is nothing left to review: the whole purchase and every product already have a review, from any device.
 - A pause must survive a page refresh. Also limit calls per IP address, because a customer can clear the `device_id`.
 
-### 3.3 Start a review without a receipt
+### 3.3 Removed: review without a receipt
 
-`POST public/square/stores/{code}/visits`, with an empty body.
-
-**201**: a session like the one above, with the products the store sells.
-
-```json
-{
-  "token": "opaque-random-token",
-  "total_cents": null,
-  "items": [
-    { "id": "SQUARE_ITEM_ID", "name": "Latte", "note": null, "quantity": 1, "total_cents": 525 }
-  ]
-}
-```
-
-- `total_cents: null` on the session tells the page that this is not a verified purchase. It is required.
-- `total_cents: null` on an item means that it has several prices.
-- Leave out archived items, gift cards and items the vendor ignored.
-- These reviews are saved as **unverified**, and get no points.
-- This API is not in the client's PDFs. See [section 9](#9-decide-before-building).
+The client decided against it, so **API 3 is not built**. The button is gone from the review panel. The other APIs keep their numbers.
 
 ### 3.4 Save a review
 
@@ -242,7 +232,7 @@ The vendor panel has no setting yet for the last three driver lists. Until it do
 
 | Field | Rule |
 |---|---|
-| `item_id` | `null` for the whole purchase or visit, otherwise an `items[].id` of this session |
+| `item_id` | `null` for the whole purchase, otherwise an `items[].id` of this session |
 | `reaction_id` | One of the store's reactions |
 | `strength` | 1 to 5 |
 | `driver` | One of the reasons the page showed |
@@ -259,13 +249,14 @@ The vendor panel has no setting yet for the last three driver lists. Until it do
 |---|---|
 | `400 VALIDATION_ERROR` | A field is wrong. `details`: `[{ "field", "code", "message" }]` |
 | `404 SQUARE_SESSION_NOT_FOUND` | Unknown token |
-| `409 SQUARE_ALREADY_ANSWERED` | This purchase or product already has a review in this session |
+| `409 SQUARE_ALREADY_ANSWERED` | The whole purchase or this product already has a review on this receipt, from **any** device |
 | `410 SQUARE_LINK_EXPIRED` | More than 10 days after payment |
 | `410 SQUARE_LINK_CLOSED` | Refunded or voided in the meantime |
 
 - The same `Idempotency-Key` again must return the first result and save nothing. A double tap or a retry then gives one review.
 - Opening the page or a link must never save a review.
-- `verified` is `true` only when the session came from a receipt.
+- **One receipt takes one review for the whole purchase and one for each product**, whichever device sends it. Make this unique in the database on payment + item, and treat an `item_id` of `null` as a value too. Two phones can send at the same moment.
+- `verified` is always `true` here, because every session comes from a receipt.
 - Save the reaction's label and value with the review, so later changes to the library do not change old reviews.
 
 ## 4. Vendor panel APIs
@@ -320,15 +311,23 @@ Accept only the read permissions in [5.2](#52-permissions-to-ask-for), otherwise
 | `redirect_uri` | `SQUARE_REDIRECT_URL`, exactly as saved in Square |
 | `session` | `false` in Production, so that the vendor always signs in and cannot connect the wrong account by mistake. **Leave it out in Sandbox**, which does not support it |
 
-**`GET /square/oauth/callback?code=…&state=…`** is opened by Square in the vendor's browser. It has no login header, so the vendor comes from the saved `state`.
+**`GET /public/square/oauth/callback?code=…&state=…`** is opened by Square in the vendor's browser. It has no login header, so the vendor comes from the saved `state`.
 
 1. Check `state`: known, not expired and not used before. Then delete it.
-2. Check that this is the browser that started. Otherwise someone could send their own approval link to another store owner and get that store's data. One way: `connect` sets a random `HttpOnly`, `Secure`, `SameSite=Lax` cookie, and the callback compares it. The panel must then send cookies with `connect`, so tell us if you choose this.
+2. Check that this is the browser that started. Otherwise someone could send their own approval link to another store owner and get that store's data. `connect` sets a random `HttpOnly`, `Secure`, `SameSite=Lax` cookie, and the callback compares it. The panel sends `connect` with `withCredentials: true`; see the cookie rules below.
 3. `error=access_denied` means that the vendor clicked Deny: the result is `cancelled`. Any other error, or no `code`, is `failed`.
 4. Exchange `code` for tokens ([5.3](#53-tokens)). It works once and only for 5 minutes.
 5. Save the encrypted tokens, the merchant ID and the permissions Square really gave.
 6. Set the status to `pending` and start the first import. A re-authorization of the same account stays `connected`.
 7. Send the browser to `{VENDOR_PANEL_URL}/api-integration/square?tab=connection&connect=success`, or `cancelled` or `failed`.
+
+**Cookie rules**
+
+- Because of `withCredentials`, `connect` must answer with `Access-Control-Allow-Credentials: true` and the panel's **exact** origin in `Access-Control-Allow-Origin`. With `*`, the browser blocks the answer. The preflight (`OPTIONS`) needs the same headers.
+- `connect` and the callback must be on the **same host**, and the cookie's `Path` must cover `/public/square/oauth/callback`. If they are on different hosts, set the cookie's `Domain` to the parent domain they share.
+- The panel and the API must share a parent domain, such as `rateandreact.com`. From a panel on `localhost`, a deployed API cannot set this cookie, and through the Vite proxy it is saved for `localhost` and not for the API. Test the connect flow on the deployed dev panel, or with the API on `localhost` too.
+
+**Also**
 
 - When a re-authorization is cancelled or fails, keep the old connection.
 - When the vendor chose a **different** Square account, cancel the access to the old one. Locations and items of the old account no longer match.
@@ -558,7 +557,6 @@ Matching a location for the first time creates its `store_code`. When several lo
 | `created_at` | **New** |
 
 - Keep the review when a sale is refunded.
-- Leave out reviews without a receipt. They have no sale, and the current screens cannot show them yet.
 - The frontend calculates the scores: `EXI Pulse = 50 + 50 × average(value × strength ÷ 5)`. It hides groups with fewer than 10 answers.
 
 ### 4.7 Mark a case as handled
@@ -587,7 +585,7 @@ Server settings (names are proposals):
 |---|---|
 | `SQUARE_ENVIRONMENT` | `sandbox` or `production` |
 | `SQUARE_APPLICATION_ID`, `SQUARE_APPLICATION_SECRET` | From the app's OAuth page. Sandbox and Production have different pairs |
-| `SQUARE_REDIRECT_URL` | `https://YOUR-API-DOMAIN/square/oauth/callback` |
+| `SQUARE_REDIRECT_URL` | `https://YOUR-API-DOMAIN/public/square/oauth/callback` |
 | `SQUARE_WEBHOOK_SIGNATURE_KEY` | From the app's webhook page |
 | `REVIEW_SITE_URL` | The review panel's address, used in the receipt links |
 | `VENDOR_PANEL_URL` | Where the callback sends the vendor |
@@ -599,7 +597,7 @@ Server settings (names are proposals):
 | Vendor not signed in to Square | **Blank page.** First open the test account's dashboard from the Developer Console | Square shows its login page |
 
 - Save the Redirect URL on the app's OAuth page, separately for Sandbox and Production. It must match exactly.
-- Make one webhook for the whole app, with the events in [5.4](#54-webhook).
+- Make one webhook for the whole app, separately for Sandbox and Production, with the URL `https://YOUR-API-DOMAIN/public/square/webhook` and the events in [5.4](#54-webhook). Square shows its signature key after you save it. Each one has its own key.
 - There is no fixed `SQUARE_ACCESS_TOKEN` or `SQUARE_LOCATION_ID` on the server. Those were only for our first local tests.
 
 ### 5.2 Permissions to ask for
@@ -631,7 +629,7 @@ Never ask for a permission that ends in `_WRITE`.
 
 ### 5.4 Webhook
 
-`POST /webhooks/square`
+`POST /public/square/webhook`
 
 1. Check the header `x-square-hmacsha256-signature` against the **raw** body and the exact webhook URL. Wrong: answer `401` and log it.
 2. Find the vendor by the event's `merchant_id`. All vendors' events arrive at this one address.
@@ -711,7 +709,7 @@ A suggestion, not a fixed design.
 | Sale | vendor, payment ID (unique), order ID, location, receipt number, totals, paid at |
 | Sale line | sale, line `uid`, variation ID, name, quantity, totals |
 | Refund | sale, refund ID (unique), amount, reason, date |
-| Session | token (hashed), sale or visit, store, device, created, expires |
+| Session | token (hashed), sale, store, device, created, expires |
 | Review | session, sale, item, reaction, value, strength, driver, comment, verified, match, case handled |
 | Wrong tries | device, store, count, paused until |
 | Event | Square `event_id` (unique), type, received, result |
@@ -733,9 +731,9 @@ Not needed for the current screens. They are described in [SQUARE_MISSING_FEATUR
 
 ## 9. Decide before building
 
-1. **Several reviews per receipt:** the page lets one customer review the whole purchase and every product. The spec allows one reaction per link (p.11). It needs the client's yes, because it changes API 4 and when a receipt counts as `answered`.
-2. **Several people on one receipt:** the spec lets each person answer from their own device, once per receipt number (p.11). If the client agrees, count `answered` per device and not per receipt.
-3. **Review without a receipt:** not in the PDFs. Skip API 3 if the client says no.
+1. **Several reviews per receipt – decided:** yes, one for the whole purchase and one for each product.
+2. **Several people on one receipt – decided:** the limit in 1 is per receipt, not per device. This replaces the spec's rule of one answer per device (p.11).
+3. **Review without a receipt – decided:** no. API 3 is not built.
 4. **Reaction value:** who sets the value from −1 to +1 for each reaction, the admin or the vendor?
 5. **Public web address:** which domain will the receipt QR use? It cannot change after receipts are printed. `https://review.dev.rateandreact.com` is only for development. The page `/s/{code}` must be online at the chosen address before any receipt is printed.
 6. **PKCE:** the spec asks for it (p.5). Square advises the client-secret flow for apps with a secure server, which is our case, and its refresh token is easier to keep. We suggest client secret plus `state`. Ask the client to agree.
@@ -759,6 +757,8 @@ Not needed for the current screens. They are described in [SQUARE_MISSING_FEATUR
 - [ ] Five wrong tries pause the device for 15 minutes, also after a page refresh
 - [ ] A receipt works on day 9 and is expired on day 11
 - [ ] A fully refunded sale answers `closed`
+- [ ] A product reviewed on one phone shows as "Reviewed" on a second phone with the same receipt
+- [ ] Two phones that send the same product at the same moment save one review, and the other gets `409`
 - [ ] The same `Idempotency-Key` twice saves one review
 - [ ] A review of "Latte" counts for the matched product, also after a rename in Square
 - [ ] The same webhook twice saves one sale, and a wrong signature gets `401`

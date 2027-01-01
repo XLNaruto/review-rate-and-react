@@ -49,8 +49,7 @@ The vendor tabs from Products to Activity were not committed yet when this file 
 - Finds the real sale and its products in the Square Sandbox during `npm run dev`.
 - Review of the whole purchase or of single products: reaction, strength 1 to 5, one reason, optional comment.
 - Messages for links that are already answered, expired or closed.
-- "Verified purchase" on the thank-you screen, only when a receipt was used.
-- Review without a receipt. This is our addition; neither PDF describes it.
+- "Verified purchase" on the thank-you screen.
 - Kiosk screen `/kiosk/L014` with the store's QR code. The review happens on the customer's phone.
 
 ### Vendor panel: API & Integration → Square POS
@@ -78,7 +77,7 @@ The vendor tabs from Products to Activity were not committed yet when this file 
 | [R3](#r3-receipt-check-on-the-backend) | Receipt check on the backend | Must | Backend |
 | [R4](#r4-link-each-product-review-to-the-right-product) | Link each product review to the right product | Must | Both |
 | [R5](#r5-single-use-links) | Single-use links | Must for text, email, display and online invites | Both |
-| [R6](#r6-one-answer-per-device) | One answer per device | Should | Backend |
+| [R6](#r6-one-review-per-receipt) | One review per receipt | Should | Backend |
 | [R7](#r7-reaction-chosen-in-the-email) | Reaction chosen in the email | Should | Both |
 | [R8](#r8-counter-and-table-qr) | Counter and table QR | Should | Both |
 | [R9](#r9-kiosk-qr) | Kiosk QR: real store codes | Should | Backend |
@@ -99,7 +98,7 @@ The vendor tabs from Products to Activity were not committed yet when this file 
 
 - **Now:** only `L014` works. Its reactions, reasons, privacy mode and points come from `squareDemo.ts`. In the Sandbox, the business name comes from the env file's location, not from the code in the URL.
 - **Needed:** load the store by its code: business and store name, the vendor's own reactions, reasons, privacy mode, points and currency.
-- **Reasons:** they must come from the vendor's campaign rule (see [V7](#v7-send-rules-to-the-review-panel)). The review panel also has separate reason lists for a single product and for a visit without a receipt. The vendor panel has no setting for those two lists.
+- **Reasons:** they must come from the vendor's campaign rule (see [V7](#v7-send-rules-to-the-review-panel)). The review panel also has a separate reason list for a single product. The vendor panel has no setting for that list.
 - **Done when:** two stores with different codes show their own name, reactions and reasons, and an unknown code shows the invalid-link page.
 
 ### R3. Receipt check on the backend
@@ -112,7 +111,7 @@ The vendor tabs from Products to Activity were not committed yet when this file 
 
 ### R4. Link each product review to the right product
 
-- **Now:** with a receipt, a reviewed item is identified by its **line on the order** (`uid`). That number changes on every sale, so it does not say which product it is. Without a receipt, the Square catalog item ID is used.
+- **Now:** a reviewed item is identified by its **line on the order** (`uid`). That number changes on every sale, so it does not say which product it is.
 - **Needed:** also keep Square's `catalog_object_id` from the order line. The backend turns it into the Rate + React product using the vendor's [product matches](#v5-products-automatic-matching-and-drafts).
 - **Custom amounts:** they have no catalog ID, so they do not count toward a product.
 - **Done when:** a review of "Latte" counts for the vendor's product "Latte", also after the item is renamed in Square.
@@ -127,12 +126,11 @@ The vendor tabs from Products to Activity were not committed yet when this file 
 - **Done when:** a link opens the right order, works once, still works on day 9 and is expired on day 11. Opening it without finishing saves nothing.
 - **Source:** Spec p.9, p.11 and p.17
 
-### R6. One answer per device
+### R6. One review per receipt
 
-- **Now:** nothing recognizes a device after a refresh.
-- **Needed:** one answer per device for each receipt number. Several people may still review the same order from their own phones. Unusual activity is flagged, not blocked.
-- **Decide first:** we let a customer review the whole purchase **and** each product. The spec describes one reaction per link. See [question 1](#8-questions-for-the-client).
-- **Source:** Spec p.11
+- **Now:** the page remembers what was reviewed only until a refresh.
+- **Needed:** the backend keeps one review for the whole purchase and one per product for each receipt, on any device, and returns what is already reviewed (`session.reviewed`). The page already shows it.
+- **Source:** the client's decision. It replaces the spec's rule of one answer per device (p.11)
 
 ### R7. Reaction chosen in the email
 
@@ -412,8 +410,8 @@ R6, R10, R11 and R12 can be added at any time after step 3. R11 is needed before
 
 ## 8. Questions for the client
 
-1. **Reviews per receipt:** may one customer review the whole purchase and every product, as built now? The spec describes one reaction per link.
-2. **Review without a receipt:** keep it? Neither PDF asks for it. The spec keeps answers without a matched sale as "unverified".
+1. **Reviews per receipt – decided:** one for the whole purchase and one per product, per receipt, on any device.
+2. **Review without a receipt – decided:** no.
 3. **Link domain:** which short domain will be printed on receipts, and who owns it?
 4. **Values that differ between the PDFs:** link validity (10 days or 24 hours), share of sales (20% or 40%) and repeat limit (7 or 14 days). The panels use the spec's 10 days, 20% and 7 days.
 5. **Menu place:** keep Square inside "API & Integration", or give it its own "POS & Loyalty" menu? The mockups show both.

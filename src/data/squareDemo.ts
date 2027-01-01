@@ -1,4 +1,4 @@
-import type { SquareItem, SquareLocation, SquareSale } from "../api/square";
+import type { SquareLocation, SquareSale } from "../api/square";
 
 // Sample data for the Square receipt flow (/s/L014). Delete this file once
 // src/api/square.ts calls the real API.
@@ -38,47 +38,9 @@ export const DEMO_LOCATIONS: Record<string, SquareLocation> = {
       "Value for money",
       "Other",
     ],
-    visit_drivers: [
-      "Staff friendliness",
-      "Product choice",
-      "Prices",
-      "Wait time",
-      "Atmosphere",
-      "Cleanliness",
-      "Other",
-    ],
-    visit_item_drivers: [
-      "Price",
-      "Appearance",
-      "Availability",
-      "Product information",
-      "Tried it before",
-      "Other",
-    ],
     privacy_mode: "confidential",
     reward_points: 10,
   },
-};
-
-const product = (id: string, name: string, total_cents: number | null): SquareItem => ({
-  id,
-  name,
-  note: null,
-  quantity: 1,
-  total_cents,
-});
-
-// What each store sells, for customers without a receipt.
-export const DEMO_PRODUCTS: Record<string, SquareItem[]> = {
-  L014: [
-    product("latte", "Latte", 525),
-    // Sold in several sizes, so there is no single price.
-    product("cappuccino", "Cappuccino", null),
-    product("coldbrew", "Cold brew", 460),
-    product("turkey", "Turkey sandwich", 950),
-    product("bagel", "Bagel", 350),
-    product("salad", "Garden salad", 875),
-  ],
 };
 
 export const DEMO_RECEIPTS: (Omit<SquareSale, "token"> & { number: string })[] = [

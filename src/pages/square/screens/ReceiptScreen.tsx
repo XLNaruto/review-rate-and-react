@@ -1,5 +1,5 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
-import { startVisit, verifyReceipt, type ReceiptClosedReason, type SquareSession } from "../../../api/square";
+import { verifyReceipt, type ReceiptClosedReason, type SquareSession } from "../../../api/square";
 import { SquareButton, SquareScreen } from "../SquareUi";
 
 const INPUT =
@@ -18,19 +18,16 @@ const formatLeft = (ms: number) => {
 
 type Props = {
   business: string;
-  locationCode: string;
   onVerified: (session: SquareSession) => void;
   onClosed: (reason: ReceiptClosedReason) => void;
 };
 
-const ReceiptScreen = ({ business, locationCode, onVerified, onClosed }: Props) => {
+const ReceiptScreen = ({ business, onVerified, onClosed }: Props) => {
   const [number, setNumber] = useState("");
   const [total, setTotal] = useState("");
   const [askTotal, setAskTotal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [startingVisit, setStartingVisit] = useState(false);
-  const [visitError, setVisitError] = useState<string | null>(null);
   const [pause, setPause] = useState<{ until: number; left: number } | null>(null);
 
   const until = pause?.until;
@@ -81,21 +78,6 @@ const ReceiptScreen = ({ business, locationCode, onVerified, onClosed }: Props) 
       setError("Something went wrong. Please try again.");
     } finally {
       setBusy(false);
-    }
-  };
-
-  const skipReceipt = async () => {
-    if (busy) return;
-    setBusy(true);
-    setStartingVisit(true);
-    setVisitError(null);
-    try {
-      onVerified(await startVisit(locationCode));
-    } catch {
-      setVisitError("Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-      setStartingVisit(false);
     }
   };
 
@@ -167,22 +149,9 @@ const ReceiptScreen = ({ business, locationCode, onVerified, onClosed }: Props) 
         </div>
 
         <SquareButton type="submit" disabled={!number.trim() || (askTotal && !total.trim()) || busy || !!pause}>
-          {pause ? `Try again in ${formatLeft(pause.left)}` : busy && !startingVisit ? "Checking…" : "Continue"}
+          {pause ? `Try again in ${formatLeft(pause.left)}` : busy ? "Checking…" : "Continue"}
         </SquareButton>
       </form>
-
-      <div className="mt-8 border-t border-border-soft pt-6">
-        <h2 className="text-[17px] font-semibold">Didn't buy anything?</h2>
-        <p className="mt-1 text-[15px] leading-[1.45] text-muted-dark">
-          You can still review your visit or a product.
-        </p>
-        <SquareButton variant="outline" className="mt-4" disabled={busy} onClick={() => void skipReceipt()}>
-          {startingVisit ? "Opening…" : "Review without a receipt"}
-        </SquareButton>
-        <div role="alert" className="empty:hidden mt-2 text-[14px] text-red-600">
-          {visitError}
-        </div>
-      </div>
     </SquareScreen>
   );
 };
