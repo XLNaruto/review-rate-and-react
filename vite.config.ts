@@ -13,7 +13,14 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      squareSandbox({ token: env.SQUARE_ACCESS_TOKEN, locationId: env.SQUARE_LOCATION_ID }),
+      // Your own live account when its token is set, otherwise the Sandbox one.
+      env.SQUARE_LIVE_ACCESS_TOKEN
+        ? squareSandbox({
+            live: true,
+            token: env.SQUARE_LIVE_ACCESS_TOKEN,
+            locationId: env.SQUARE_LIVE_LOCATION_ID,
+          })
+        : squareSandbox({ token: env.SQUARE_ACCESS_TOKEN, locationId: env.SQUARE_LOCATION_ID }),
     ],
     server: {
       proxy: {

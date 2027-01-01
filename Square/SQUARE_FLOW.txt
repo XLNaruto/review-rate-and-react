@@ -1,0 +1,219 @@
+# Square module: how it works
+
+For the **API developer**. This describes the Square flow as it is built today in the two frontends, and where the backend takes over.
+
+- **Read this first**, then build from [SQUARE_API.md](SQUARE_API.md), which has every request, response and error. "API 2" below is number 2 in its [list](SQUARE_API.md#1-all-apis-at-a-glance).
+- Written from the frontend code on 30 December 2026. The backend was not checked.
+- [SQUARE_WORKFLOW.md](SQUARE_WORKFLOW.md) is the client's full plan. It includes parts that are not built.
+
+## 1. The idea
+
+A customer pays in a store that uses Square. They scan a QR code, type their receipt number and review what they bought. The vendor sees that review next to the real Square sale.
+
+| Part | Who uses it | Where |
+|---|---|---|
+| Vendor panel | Store owner or manager | `app-rate-and-react`, page `/api-integration/square` |
+| Review panel | Customer, on their phone, no login | `review-rate-and-react`, page `/s/{code}` |
+| Kiosk screen | Tablet in the store. It only shows a QR code | `review-rate-and-react`, page `/kiosk/{code}` |
+| Backend | – | **To build.** It connects the parts above |
+
+`{code}` is our own code for one store, such as `L014`. It is **not** Square's location ID.
+
+## 2. The full flow
+
+```mermaid
+flowchart TD
+    A[Vendor connects Square] --> B[Vendor matches locations and products]
+    B --> C[Backend creates a code for each location]
+    C --> D[Vendor pastes the location's link into Square's receipt settings]
+    C --> K[Kiosk shows the location's QR]
+    D --> E[Customer pays, and the receipt has the QR]
+    E --> W[Square sends the sale to the backend]
+    E --> F[Customer scans and opens /s/code]
+    K --> F
+    F --> G{Has a receipt?}
+    G -- Yes --> H[Types the receipt number]
+    H --> H1[Backend finds the sale]
+    H1 --> I[Picks the whole purchase or one product]
+    G -- No --> I2[Picks the visit or any product]
+    I --> J[Reaction, strength, reason, comment]
+    I2 --> J
+    J --> S[Backend saves the review]
+    S --> V[Reviews with a receipt show in Insights and Cases]
+```
+
+## 3. What works today
+
+There is no backend for this yet, so the frontends use stand-ins. They run only in local development; Square is hidden in every vendor panel build.
+
+| Part | Today | With your APIs |
+|---|---|---|
+| Square connection | Real Square approval in Sandbox, or one live account set by a token on the developer's computer | APIs 5–8 |
+| Locations, items, sales | Read directly from Square at every page load | APIs 9–11, from your database |
+| Matches, invite methods, rules, case settings | Saved in the vendor's browser only | API 12 |
+| Store codes | Every location shows the test code `L014` | Created by you, returned in API 9 |
+| Receipt check | Searches Square directly, last 30 days. Wrong tries are counted in the page and reset on refresh | API 2 |
+| Reviews | **Not saved anywhere** | API 4 |
+| Reactions, reasons, privacy mode, points | Sample data | API 1 |
+| Insights and Cases | Empty, or made-up answers when the vendor turns on examples | APIs 13 and 14 |
+| Invites by text, email or customer display | Can be switched on, but nothing is sent | Later |
+
+**Where we will switch to your APIs:** `src/apis/square/index.ts` in the vendor panel and `src/api/square.ts` in the review panel. The Insights and Cases tabs also need a change, because they read the example answers.
+
+## 4. Vendor panel
+
+### 4.1 Connect
+
+```mermaid
+sequenceDiagram
+    participant V as Vendor panel
+    participant B as Backend
+    participant S as Square
+    V->>B: API 5: is Square connected?
+    B-->>V: not_connected
+    V->>B: API 6: connect, with the chosen permissions
+    B-->>V: auth_url
+    V->>S: Opens auth_url. The vendor signs in and clicks Allow
+    S->>B: API 7: callback with code and state
+    B->>S: Exchanges the code for tokens
+    B-->>V: Redirect to the Connection tab, connect=success
+    B->>S: Imports the last 90 days
+    S->>B: API 15: first webhook, status becomes connected
+```
+
+Connect asks only for **read** permissions. We never write to Square, and the browser never gets a token.
+
+### 4.2 The nine tabs
+
+While Square is not connected, every tab except Connection asks the vendor to connect.
+
+| Tab | What the vendor does there | APIs |
+|---|---|---|
+| Overview | Sees totals, recent sales and the setup steps still open | 5, 9, 11, 12 |
+| Connection | Connects, chooses permissions, disconnects | 5, 6, 8, 9 |
+| Locations & devices | Matches each Square location to one Rate + React location | 9, 11, 12 |
+| Products | Matches Square items to Rate + React products, or ignores them | 10, 11, 12 |
+| Receipts & invites | Switches invite methods per location, copies the receipt link, downloads the QR, opens the kiosk screen | 9, 11, 12 |
+| Campaign rules | Sets which sales start an invite, how often, and the reasons shown | 9, 10, 11, 12 |
+| Insights | Compares scores by source, time, payment type, location and product | 9, 10, 11, 13 |
+| Cases | Follows up strong negative reviews | 9, 11, 12, 13, 14 |
+| Activity | Sees each sale and what the rules would do with it | 9, 10, 11, 12 |
+
+The page loads connection, account, sales, items and settings **once, when it opens**, and shares them between the tabs. The Rate + React locations and products come from your existing APIs.
+
+### 4.3 What the frontend calculates
+
+You only send the data for these:
+
+- **Match suggestions**, by comparing names: 85% alike for locations, 80% for products. The vendor confirms them. Nothing is matched automatically.
+- **EXI Pulse** and the other Insights numbers. A score needs at least 10 answers, and is marked "small sample" below 30.
+- **Which reviews are cases:** a negative reaction with a strength of at least the vendor's setting (default 4).
+- **The preview in Activity**, see 4.4.
+
+### 4.4 The invite decision
+
+Activity shows what the rules *would* do. **The backend must make the real decision** once invites are sent. The preview checks in this order and stops at the first result:
+
+| Order | Check | Result |
+|---|---|---|
+| 1 | The location is not matched | Needs attention |
+| 2 | Part of a split bill, but not its last payment | Skipped |
+| 3 | No active rule fits. The first one in the list that fits is used | Skipped |
+| 4 | Free, gift cards only, or fully refunded | Skipped |
+| 5 | Outside the rule's share of sales, for example 20% | Skipped |
+| 6 | None of these | Would invite |
+
+- The share uses a hash of the event ID and rule ID, so the same event always gets the same answer. The code is `src/apis/square/invites.ts` in the vendor panel.
+- The repeat limit ("every 7 days") is not in the preview, because it needs to know the customer.
+- **The receipt QR and the kiosk QR do not use this decision.** Anyone with a receipt can review.
+
+## 5. Review panel
+
+### 5.1 Customer with a receipt
+
+```mermaid
+sequenceDiagram
+    participant C as Customer's phone
+    participant B as Backend
+    C->>B: API 1: get store L014
+    B-->>C: Name, reactions, reasons, privacy mode
+    C->>B: API 2: check receipt number CGP7
+    B-->>C: ok, with a session token and the products
+    Note over C: Picks "Whole purchase" or one product
+    Note over C: Reaction, strength 1 to 5, one reason, optional comment
+    C->>B: API 4: save the review
+    B-->>C: Saved
+    Note over C: Back to the list for another product, or Thank you
+```
+
+- The receipt number is needed because Square prints **the same QR on every receipt** of a location. The QR gives the store, and the number gives the sale.
+- One receipt can give **several reviews**: one for the whole purchase and one per product. Each is a separate API 4 call with the same session token.
+- After a product, the customer returns to the list while products are left. After the whole purchase, they go to Thank you, where they can still review a product.
+- The comment screen sends the review. Closing the page earlier saves nothing.
+
+| API 2 answers | Customer sees |
+|---|---|
+| `ok` | The product list |
+| `not_found` | An error, with the number of tries left |
+| `need_total` | A second field for the receipt total, because two receipts have that number |
+| `paused` | A countdown, 15 minutes after five wrong tries |
+| `answered`, `expired`, `closed` | A closing screen: already reviewed, older than 10 days, or refunded |
+
+### 5.2 Customer without a receipt
+
+They tap **Review without a receipt**. API 3 returns a session with **all** products of the store. The other screens are the same, except that:
+
+- "Whole purchase" becomes "Your visit", and the reasons are different
+- there is no "Verified purchase" label, and no points
+- the review has no sale, so Insights and Cases do not show it
+
+The client's PDFs do not include this path. Wait for their yes before you build API 3.
+
+### 5.3 Kiosk
+
+The kiosk calls API 1 and shows a QR of `/s/{code}`. The customer reviews on **their own phone**, as in 5.1. The kiosk never shows orders and never collects reviews. If API 1 fails, it tries again every 30 seconds.
+
+## 6. One example, start to end
+
+1. Harbor Coffee connects Square. You save its tokens and merchant ID.
+2. It matches the Square location "Store 014". You create the code `L014`.
+3. It pastes `https://…/s/L014` into Square's receipt settings for that location.
+4. A customer buys a latte. Square prints receipt `CGP7` with the QR, and sends you `payment.updated`. You save the sale.
+5. The customer scans, and the page loads `L014` (API 1).
+6. They type `CGP7` (API 2). You find the sale **at that location**, and return a session with "Latte".
+7. They pick Latte → Frustrated → 5 → a reason → send (API 4). You save the review with the payment and the Square item.
+8. The vendor opens Cases. API 13 returns the review, and it shows as an open case because it is negative with strength 5.
+9. A manager follows up and clicks **Mark as handled** (API 14).
+
+## 7. How the IDs connect
+
+| From | To | Through |
+|---|---|---|
+| QR code | Vendor and location | Store code `L014` |
+| Receipt number | Square payment | Location + receipt number + last 10 days. **The number alone is not unique** |
+| Payment | Products bought | `order_id`, then the order's lines |
+| Order line | Square item | The line names a *variation* ("Large"), which belongs to an item ("Latte") |
+| Square item | Rate + React product | `item_matches` in the settings |
+| Square location | Rate + React location | `location_matches` in the settings |
+| Webhook | Vendor | `merchant_id` |
+
+## 8. Where to start
+
+| Step | Build | Then this works |
+|---|---|---|
+| 1 | APIs 5–11 and 15, import | The vendor connects and sees sales |
+| 2 | API 12 and store codes | Settings are kept, and each location has its own link |
+| 3 | APIs 1–4 | Customers' reviews are saved |
+| 4 | APIs 13–14 | The vendor sees reviews and cases |
+
+Before step 3, get answers to the open questions in [SQUARE_API.md, section 9](SQUARE_API.md#9-decide-before-building). The first three change APIs 2 to 4.
+
+**Code to copy from:**
+
+| File | Shows |
+|---|---|
+| `dev/squareConnection.ts` (vendor panel) | Connect, tokens, renewal and disconnect |
+| `dev/squareSandbox.ts` (vendor panel) | Reading locations, items, sales and refunds |
+| `dev/squareSandbox.ts` (review panel) | Finding a sale by receipt number |
+
+These are for local testing only. Please don't deploy them.

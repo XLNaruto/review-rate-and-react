@@ -4,7 +4,7 @@ import type { ReceiptClosedReason, SquareItem, SquareSale, SquareSession } from 
 export type * from "./squareTypes";
 
 // Square receipt flow. Until the backend endpoints are ready, sales come from
-// a Square Sandbox account in `npm run dev` when SQUARE_ACCESS_TOKEN is set
+// a Square account in `npm run dev` when its access token is set, Sandbox or live
 // (dev/squareSandbox.ts), and from sample data otherwise. Reviews aren't saved.
 
 export type SquareReaction = {
@@ -66,7 +66,7 @@ const wait = () => new Promise((resolve) => window.setTimeout(resolve, 500));
 
 const fromSandbox = async <T>(path: string): Promise<T> => {
   const res = await fetch(`/square-sandbox${path}`);
-  if (!res.ok) throw new Error(`Square Sandbox request failed (${res.status})`);
+  if (!res.ok) throw new Error(`Square request failed (${res.status})`);
   return res.json();
 };
 

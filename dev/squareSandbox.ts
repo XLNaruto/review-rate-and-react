@@ -3,11 +3,12 @@ import type { Plugin } from "vite";
 import type { SquareItem, SquareSale } from "../src/api/squareTypes";
 
 // Local testing only: lets the /s/:locationCode page read real sales from a
-// Square Sandbox account. It runs inside `npm run dev`, so the token stays on
+// Square account: a Sandbox one, or your own live one. It runs inside `npm run dev`, so the token stays on
 // this computer and never reaches the browser or a build. The real project
 // needs these answers from the backend.
 
-const SQUARE_URL = "https://connect.squareupsandbox.com";
+const SANDBOX_URL = "https://connect.squareupsandbox.com";
+const LIVE_URL = "https://connect.squareup.com";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LINK_DAYS = 10;
 // Look back further than a link lasts, so an old receipt shows as expired.
@@ -52,7 +53,7 @@ type SquareBody = {
   order?: { line_items?: LineItem[] };
 };
 
-type Options = { token?: string; locationId?: string };
+type Options = { live?: boolean; token?: string; locationId?: string };
 
 const toItem = (line: LineItem, index: number): SquareItem => {
   const details = [
@@ -86,9 +87,11 @@ const saleState = (payment: Payment): SquareSale["state"] => {
   return Date.now() - Date.parse(payment.created_at) > LINK_DAYS * DAY_MS ? "expired" : "open";
 };
 
-export const squareSandbox = ({ token, locationId }: Options): Plugin => {
+export const squareSandbox = ({ live, token, locationId }: Options): Plugin => {
+  const squareUrl = live ? LIVE_URL : SANDBOX_URL;
+
   const square = async (path: string): Promise<SquareBody> => {
-    const res = await fetch(`${SQUARE_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch(`${squareUrl}${path}`, { headers: { Authorization: `Bearer ${token}` } });
     const body = (await res.json()) as SquareBody;
     if (!res.ok) {
       const { code, detail } = body.errors?.[0] ?? {};
@@ -100,7 +103,7 @@ export const squareSandbox = ({ token, locationId }: Options): Plugin => {
   const getLocation = async () => {
     const { location } = await square(`/v2/locations/${encodeURIComponent(locationId || "main")}`);
     return {
-      business_name: location?.business_name || location?.name || "Square test store",
+      business_name: location?.business_name || location?.name || "Square store",
       location_name: location?.name ?? "",
     };
   };
@@ -154,6 +157,13 @@ export const squareSandbox = ({ token, locationId }: Options): Plugin => {
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     res.setHeader("Content-Type", "application/json");
+    // Not for other websites open in the same browser: these can be real sales.
+    const site = req.headers["sec-fetch-site"];
+    if (site && site !== "same-origin") {
+      res.statusCode = 403;
+      res.end("null");
+      return;
+    }
     try {
       let data: unknown;
       if (url.pathname === "/location") data = await getLocation();

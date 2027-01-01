@@ -4,7 +4,21 @@ For the **backend developer**. These are the APIs the current Square screens nee
 
 - **Paths and names are proposals.** If you change one, tell the frontend team. Fields marked **new** are not used by the frontend yet; we will add them when we connect the API.
 - **Check what already exists first.** This file was written from the frontend code and the client's PDFs, without seeing the backend.
+- **Your API's Swagger page** is at `https://api.dev.rateandreact.com/docs`. We have not compared this file with it. The vendor panel already uses `GET /vendor/locations` for the Rate + React locations, so no new API is needed for those.
 - "Spec p.9" is the page number printed in `Rate_React_Square_POS_Complete_Spec.pdf`.
+
+### Changed on 30 December 2026
+
+There are still 15 APIs, and no request or response field changed. These parts are new or different:
+
+| Section | Change |
+|---|---|
+| [3.2](#32-check-a-receipt-number) | One quick search in Square when a receipt is not in our database yet |
+| [4.1](#41-connect-and-disconnect) | Exact steps for connect, callback and disconnect. Access removed inside Square now gives `expired`, not "disconnected" |
+| [4.2](#42-get-the-account) | One code and one link for **each location**, and how the link gets onto the receipt |
+| [5.1](#51-set-up-the-square-app) | New: the Square app, and which values are shared and which belong to one vendor |
+| [5.3](#53-tokens) | New: how to get, renew and cancel tokens. The Square flow is now tested in Sandbox |
+| [9](#9-decide-before-building) | Three new questions: PKCE, one Square account at two vendors, who owns the Square app |
 
 ## Contents
 
@@ -39,7 +53,7 @@ For the **backend developer**. These are the APIs the current Square screens nee
 | 12 | [`GET` and `PATCH /vendor/square/settings`](#45-get-and-save-the-settings) | Locations, Products, Invites, Rules, Cases | 2 |
 | 13 | [`GET /vendor/square/answers`](#46-get-the-answers) | Insights, Cases | 4 |
 | 14 | [`PATCH /vendor/square/answers/{id}`](#47-mark-a-case-as-handled) | "Mark as handled" | 4 |
-| 15 | [`POST /webhooks/square`](#52-webhook) | Square itself | 1 |
+| 15 | [`POST /webhooks/square`](#54-webhook) | Square itself | 1 |
 
 **Steps, in build order**
 
@@ -53,7 +67,7 @@ For the **backend developer**. These are the APIs the current Square screens nee
 | Topic | Rule |
 |---|---|
 | Review panel calls | Public, no login. Header `x-authorization: <app token>`, like the other `public/…` APIs |
-| Vendor panel calls | The signed-in vendor. Take the vendor from the session, never from the request |
+| Vendor panel calls | The signed-in vendor. Take the vendor from the session, never from the request. The only exception is the Square callback, see [4.1](#41-connect-and-disconnect) |
 | Format | JSON, `snake_case` |
 | Success | The object itself, or `{ "data": … }` |
 | Error | `{ "error": "CODE", "message": "Text", "details": {} }`. The frontend reads `error`, so keep the codes stable |
@@ -63,7 +77,7 @@ For the **backend developer**. These are the APIs the current Square screens nee
 
 **Never:**
 - write to Square. The whole integration is read-only (Spec p.3)
-- send a Square token to a browser, a log or an error message
+- send a Square token or the application secret to a browser, a log or an error message
 - store card numbers
 - put Square's payment or order IDs in a public link or a public response
 
@@ -145,6 +159,7 @@ The vendor panel has no setting yet for the last three driver lists. Until it do
 
 1. If this device is paused, answer `paused`.
 2. Search **our own database** for a completed payment at this store with this receipt number. Do not search Square on every call.
+   **Exception:** a customer can scan before the webhook arrives. When nothing is found, look once in Square at this location's payments of the last 15 minutes, and save what is new. Limit this per store, so that wrong numbers cannot use up our Square calls.
 3. Several found: answer `need_total`, or use `total_cents` to choose one.
 4. None found: count a wrong try and answer `not_found`. The fifth wrong try pauses the device for 15 minutes.
 5. Found: check that it was paid in the last 10 days and was not fully refunded or voided.
@@ -255,9 +270,11 @@ The vendor panel has no setting yet for the last three driver lists. Until it do
 
 ## 4. Vendor panel APIs
 
-Reading needs the permission `integration:view`, changing needs `integration:edit`. Only an **Owner or Admin** may connect or disconnect (Spec p.5).
+Reading needs the permission `integration:view`, changing needs `integration:edit`. The panel shows **Connect** to users with `integration:add` and **Disconnect** to users with `integration:delete`.
 
-Every vendor API except the connection ones in 4.1 answers `409 SQUARE_NOT_CONNECTED` when there is no connection.
+Only an **Owner or Admin** may connect or disconnect (Spec p.5). The panel cannot check this, so **the backend must**. Answer `403` to everyone else.
+
+Every vendor API except the connection ones in 4.1 answers `409 SQUARE_NOT_CONNECTED` when the status is `not_connected`. With `pending` and `expired`, keep answering from our database, so the vendor still sees earlier sales.
 
 ### 4.1 Connect and disconnect
 
@@ -277,9 +294,11 @@ Every vendor API except the connection ones in 4.1 answers `409 SQUARE_NOT_CONNE
 | `not_connected` | Never connected, or disconnected. `permissions` is `[]`, the other two are `null` |
 | `pending` | Approved, but no event has arrived from Square yet |
 | `connected` | Approved, and at least one verified event has arrived |
-| `expired` | The token no longer works, and the vendor must reconnect |
+| `expired` | The token can no longer be renewed, or the vendor removed our access inside Square. The vendor must reconnect |
 
 `permissions` are the ones Square really gave, which can differ from the ones we asked for.
+
+A Square outage or a network error is **not** `expired`. Keep the last status and try again later.
 
 **`POST /vendor/square/connect`** starts the approval, also to re-authorize or to change permissions. Same pattern as `/vendor/connected-apps/{app}/connect`.
 
@@ -287,21 +306,40 @@ Every vendor API except the connection ones in 4.1 answers `409 SQUARE_NOT_CONNE
 { "permissions": ["MERCHANT_PROFILE_READ", "PAYMENTS_READ", "ORDERS_READ", "ITEMS_READ", "LOYALTY_READ"] }
 ```
 
-Accept only the read permissions in [5.1](#51-permissions-to-ask-for), otherwise answer `400 VALIDATION_ERROR`. The answer is the address of Square's approval page:
+Accept only the read permissions in [5.2](#52-permissions-to-ask-for), otherwise answer `400 VALIDATION_ERROR`. The answer is the address of Square's approval page:
 
 ```json
-{ "auth_url": "https://connect.squareup.com/oauth2/authorize?…" }
+{ "auth_url": "https://connect.squareup.com/oauth2/authorize?client_id=…&scope=…&state=…&redirect_uri=…&session=false" }
 ```
 
-**`GET /square/oauth/callback?code=…&state=…`** is opened by Square, not by our frontend.
+| Parameter | Value |
+|---|---|
+| `client_id` | `SQUARE_APPLICATION_ID` |
+| `scope` | The permissions, separated by spaces (URL-encoded) |
+| `state` | A new random value. Save it with the vendor, the user and an expiry of about 1 hour |
+| `redirect_uri` | `SQUARE_REDIRECT_URL`, exactly as saved in Square |
+| `session` | `false` in Production, so that the vendor always signs in and cannot connect the wrong account by mistake. **Leave it out in Sandbox**, which does not support it |
 
-1. Check `state`. It must be random, belong to this vendor and work once.
-2. Exchange `code` for tokens and store them encrypted.
-3. Start the first import.
-4. Send the browser to the vendor panel: `/api-integration/square?tab=connection&connect=success`, or `cancelled` or `failed`. When the vendor clicks Deny, Square opens the callback with an `error` instead of a `code`.
-5. If this was a re-authorization that was cancelled or failed, keep the old connection.
+**`GET /square/oauth/callback?code=…&state=…`** is opened by Square in the vendor's browser. It has no login header, so the vendor comes from the saved `state`.
 
-**`DELETE /vendor/square/connection`** with `{ "keep_orders": true }` cancels the token at Square, stops all calls and answers `204`. With `false`, imported orders and their links to reviews are also deleted within 30 days (Spec p.24). Keep the reviews, the store codes and the settings.
+1. Check `state`: known, not expired and not used before. Then delete it.
+2. Check that this is the browser that started. Otherwise someone could send their own approval link to another store owner and get that store's data. One way: `connect` sets a random `HttpOnly`, `Secure`, `SameSite=Lax` cookie, and the callback compares it. The panel must then send cookies with `connect`, so tell us if you choose this.
+3. `error=access_denied` means that the vendor clicked Deny: the result is `cancelled`. Any other error, or no `code`, is `failed`.
+4. Exchange `code` for tokens ([5.3](#53-tokens)). It works once and only for 5 minutes.
+5. Save the encrypted tokens, the merchant ID and the permissions Square really gave.
+6. Set the status to `pending` and start the first import. A re-authorization of the same account stays `connected`.
+7. Send the browser to `{VENDOR_PANEL_URL}/api-integration/square?tab=connection&connect=success`, or `cancelled` or `failed`.
+
+- When a re-authorization is cancelled or fails, keep the old connection.
+- When the vendor chose a **different** Square account, cancel the access to the old one. Locations and items of the old account no longer match.
+
+**`DELETE /vendor/square/connection`** with `{ "keep_orders": true }`:
+
+1. Cancel the access in Square ([5.3](#53-tokens)). If Square cannot be reached, answer `502` and keep the connection, so that the vendor can try again. If the access was already gone, continue.
+2. Delete the tokens, stop all calls and answer `204`.
+3. With `keep_orders: false`, also delete the imported orders and their links to reviews within 30 days (Spec p.24).
+
+Always keep the reviews, the store codes and the settings.
 
 ### 4.2 Get the account
 
@@ -323,6 +361,17 @@ Accept only the read permissions in [5.1](#51-permissions-to-ask-for), otherwise
       "store_code": "L014",
       "review_url": "https://example.com/s/L014",
       "kiosk_url": "https://example.com/kiosk/L014"
+    },
+    {
+      "id": "OTHER_SQUARE_LOCATION_ID",
+      "name": "Store 015",
+      "address": "5 Harbor Street, Boston, MA",
+      "timezone": "America/New_York",
+      "currency": "USD",
+      "active": true,
+      "store_code": "L015",
+      "review_url": "https://example.com/s/L015",
+      "kiosk_url": "https://example.com/kiosk/L015"
     }
   ]
 }
@@ -331,10 +380,23 @@ Accept only the read permissions in [5.1](#51-permissions-to-ask-for), otherwise
 | Field | Meaning |
 |---|---|
 | `store_code` | **New.** Our own code. `null` until the location is matched |
-| `review_url` | **New.** For the receipt QR. `https`, at most 255 characters, which is Square's limit |
-| `kiosk_url` | **New.** The full-screen QR page for a kiosk |
+| `review_url` | **New.** For the receipt QR: `{REVIEW_SITE_URL}/s/{store_code}`. `https`, at most 255 characters, which is Square's limit. `null` without a code |
+| `kiosk_url` | **New.** The full-screen QR page for a kiosk: `{REVIEW_SITE_URL}/kiosk/{store_code}`. `null` without a code |
 
-**A store code must be unique across all vendors and never change**, because it is printed on receipts. Keep it when the vendor changes the match or reconnects.
+**Store codes**
+
+- **Every location has its own code**, also when one vendor has many locations. The code alone tells us the vendor and the location.
+- **A code must be unique across all vendors and never change**, because it is printed on receipts. Keep it when the vendor changes the match or reconnects, and never give it to another location.
+- The backend creates it the first time a location is matched ([4.5](#45-get-and-save-the-settings)). `L014` is an example. Square does not know this code.
+- Until this API exists, the vendor panel shows the test link `L014` for every location.
+
+**How the link gets onto the receipt**
+
+1. The vendor copies each location's `review_url` from our panel.
+2. In Square, they open the Receipts settings, choose the **same location**, turn on "Show QR code and link on receipt" and paste the link with a caption of at most 50 characters.
+3. Square creates the QR and prints it. We send no image.
+
+We know of no Square API for this setting, so the vendor does it by hand, once per location. The setting needs an account with payments activated ([Square's guide](https://squareup.com/help/us/en/article/5424-customize-digital-receipts-and-invoices)).
 
 ### 4.3 Get the items
 
@@ -462,7 +524,7 @@ Answer `200` with all settings and the new `version`.
 | `409 SQUARE_SETTINGS_CHANGED` | `version` is old because someone else saved first |
 | `400 VALIDATION_ERROR` | For example a location or product of another vendor |
 
-Matching a location for the first time creates its `store_code`. Record who changed what in the activity log.
+Matching a location for the first time creates its `store_code`. When several locations are matched in one call, each gets its own. Record who changed what in the activity log.
 
 ### 4.6 Get the answers
 
@@ -507,7 +569,40 @@ A case is an answer with a negative `value` and a `strength` of at least `case_s
 
 ## 5. Square connection and webhooks
 
-### 5.1 Permissions to ask for
+### 5.1 Set up the Square app
+
+Rate + React needs **one** Square app, made in the [Square Developer Console](https://developer.squareup.com/apps). All vendors connect through it. The vendor never sees or enters any of these values.
+
+| Value | Belongs to | Where to keep it |
+|---|---|---|
+| Application ID and secret | Our app, the same for all vendors | Server secrets |
+| Webhook signature key | Our app's webhook, the same for all vendors | Server secrets |
+| Access token and refresh token | **One vendor** | Database, encrypted |
+| Merchant ID | **One vendor** | Database |
+| Location IDs | **One store.** Read them with the token, nobody types them | Database |
+
+Server settings (names are proposals):
+
+| Name | Example |
+|---|---|
+| `SQUARE_ENVIRONMENT` | `sandbox` or `production` |
+| `SQUARE_APPLICATION_ID`, `SQUARE_APPLICATION_SECRET` | From the app's OAuth page. Sandbox and Production have different pairs |
+| `SQUARE_REDIRECT_URL` | `https://YOUR-API-DOMAIN/square/oauth/callback` |
+| `SQUARE_WEBHOOK_SIGNATURE_KEY` | From the app's webhook page |
+| `REVIEW_SITE_URL` | The review panel's address, used in the receipt links |
+| `VENDOR_PANEL_URL` | Where the callback sends the vendor |
+
+| | Sandbox | Production |
+|---|---|---|
+| Square address | `https://connect.squareupsandbox.com` | `https://connect.squareup.com` |
+| Redirect URL | `http://localhost` is allowed | `https` only |
+| Vendor not signed in to Square | **Blank page.** First open the test account's dashboard from the Developer Console | Square shows its login page |
+
+- Save the Redirect URL on the app's OAuth page, separately for Sandbox and Production. It must match exactly.
+- Make one webhook for the whole app, with the events in [5.4](#54-webhook).
+- There is no fixed `SQUARE_ACCESS_TOKEN` or `SQUARE_LOCATION_ID` on the server. Those were only for our first local tests.
+
+### 5.2 Permissions to ask for
 
 | Permission | When |
 |---|---|
@@ -518,20 +613,32 @@ A case is an answer with a negative `value` and a `strength` of at least `case_s
 
 Never ask for a permission that ends in `_WRITE`.
 
-- Use `state` and PKCE (Spec p.5). Square treats PKCE and client-secret refresh tokens differently, so check Square's current OAuth documentation first.
-- Access tokens expire. Refresh them with a daily job, before they expire. They live 30 days, and Square advises refreshing them every 7 days or sooner.
-- A working Sandbox example, with a client secret and without PKCE, is `dev/squareConnection.ts` in the vendor repo. It is for local testing only: it keeps tokens in a plain file and has no login.
-- Keep Sandbox and Production credentials apart.
+### 5.3 Tokens
 
-### 5.2 Webhook
+| Step | Square call |
+|---|---|
+| Get tokens | `POST /oauth2/token` with `client_id`, `client_secret`, `grant_type: "authorization_code"`, `code`, `redirect_uri` → `access_token`, `refresh_token`, `expires_at`, `merchant_id` |
+| Read what was allowed | `POST /oauth2/token/status` with `Authorization: Bearer <access token>` → `scopes` |
+| Renew | `POST /oauth2/token` with `client_id`, `client_secret`, `grant_type: "refresh_token"`, `refresh_token` |
+| Cancel | `POST /oauth2/revoke` with `Authorization: Client <application secret>` and `client_id`, `merchant_id`. This cancels **all** our tokens for that Square account |
+
+- An access token lives 30 days. Renew it with a daily job when it is **7 days old**, as Square advises.
+- With a client secret, the refresh token does not expire and can be used again. With PKCE, it works once and expires after 90 days, so the new one must be saved every time.
+- When Square refuses a token (`401`), renew it once and try again. When Square refuses the renewal too, set the status to `expired` and tell the owner.
+- Encrypt tokens at rest (for example with AWS KMS) and never log them.
+
+**Working example:** `dev/squareConnection.ts` in the vendor repo does all of this for Sandbox, with tests in `src/apis/square/__tests__/connection.test.ts`. It is for local testing only, and differs from the backend in three ways: it keeps tokens in a plain file, it has no login, and it shows `connected` without waiting for a webhook.
+
+### 5.4 Webhook
 
 `POST /webhooks/square`
 
 1. Check the header `x-square-hmacsha256-signature` against the **raw** body and the exact webhook URL. Wrong: answer `401` and log it.
-2. Ignore an `event_id` that was already handled. Square can send the same event more than once.
-3. Save the event, answer `200` within 2 seconds, and do the rest in the background.
-4. Get the full order with `GET /v2/orders/{order_id}`, because events do not contain the products.
-5. Ignore an order version older than the stored one.
+2. Find the vendor by the event's `merchant_id`. All vendors' events arrive at this one address.
+3. Ignore an `event_id` that was already handled. Square can send the same event more than once.
+4. Save the event, answer `200` within 2 seconds, and do the rest in the background.
+5. Get the full order with `GET /v2/orders/{order_id}`, because events do not contain the products.
+6. Ignore an order version older than the stored one.
 
 | Event | What to do |
 |---|---|
@@ -539,11 +646,11 @@ Never ask for a permission that ends in `_WRITE`.
 | `order.created`, `order.updated`, `order.fulfillment.updated` | Update the order |
 | `refund.created`, `refund.updated` | Update the refunded amount. A full refund closes an unanswered session |
 | `catalog.version.updated` | Load the items again |
-| `oauth.authorization.revoked` | Stop all calls, mark as disconnected, tell the owner |
+| `oauth.authorization.revoked` | Stop all calls, set the status to `expired`, tell the owner. It also arrives after our own Disconnect: ignore it when there is no connection |
 
 Show the status `connected` only after the first verified event.
 
-### 5.3 Import and nightly check
+### 5.5 Import and nightly check
 
 - **First import:** the last 90 days of payments, orders and refunds. Turn webhooks on **before** it starts, so that no sale is missed.
 - **Every night:** compare yesterday's sales with Square and add what is missing.
@@ -561,7 +668,9 @@ Working examples of these calls are in the two `dev/squareSandbox.ts` files, one
 | Items and categories | `GET /v2/catalog/list?types=ITEM,CATEGORY` |
 | Payments | `GET /v2/payments?location_id=…&begin_time=…` |
 | Refunds | `GET /v2/refunds?location_id=…&begin_time=…` |
-| Orders | `POST /v2/orders/batch-retrieve`, up to 100 at a time |
+| Orders | `POST /v2/orders/batch-retrieve`, up to 100 at a time, or `GET /v2/orders/{order_id}` for one |
+
+An order or payment has only the `location_id`. The location's name and address come from `GET /v2/locations`.
 
 **Always send `location_id`** for payments and refunds. Without it, Square returns only the main location. Follow `cursor` to get every page.
 
@@ -595,7 +704,8 @@ A suggestion, not a fixed design.
 
 | Table | Main fields |
 |---|---|
-| Connection | vendor, merchant ID, encrypted tokens, expiry, permissions, status |
+| Connection | vendor (unique), merchant ID, encrypted access and refresh token, expiry, last renewed, permissions, status, connected at, connected by |
+| Connect request | `state` (unique), vendor, user, expires |
 | Location | vendor, Square location ID, Rate + React location, **store code (unique)** |
 | Item and variation | vendor, Square IDs, name, category, price, matched product |
 | Sale | vendor, payment ID (unique), order ID, location, receipt number, totals, paid at |
@@ -627,11 +737,23 @@ Not needed for the current screens. They are described in [SQUARE_MISSING_FEATUR
 2. **Several people on one receipt:** the spec lets each person answer from their own device, once per receipt number (p.11). If the client agrees, count `answered` per device and not per receipt.
 3. **Review without a receipt:** not in the PDFs. Skip API 3 if the client says no.
 4. **Reaction value:** who sets the value from −1 to +1 for each reaction, the admin or the vendor?
-5. **Public web address:** which domain will the receipt QR use? It cannot change after receipts are printed.
+5. **Public web address:** which domain will the receipt QR use? It cannot change after receipts are printed. `https://review.dev.rateandreact.com` is only for development. The page `/s/{code}` must be online at the chosen address before any receipt is printed.
+6. **PKCE:** the spec asks for it (p.5). Square advises the client-secret flow for apps with a secure server, which is our case, and its refresh token is easier to keep. We suggest client secret plus `state`. Ask the client to agree.
+7. **One Square account at two vendors:** cancelling access works for the whole Square account, so a disconnect by one vendor would also cut off the other. We suggest that one Square account can belong to only one vendor, and that a second one gets `connect=failed`. Do not cancel the access in that case, because it would cut off the first vendor.
+8. **Who owns the Square app:** we suggest the client's company account, not a developer's own. Tokens from one app do not work with another app, so moving later means that every vendor connects again.
 
 ## 10. Test checklist
 
 - [ ] Two vendors connect two Square accounts and never see each other's data
+- [ ] A used, expired or unknown `state` fails, and so does a callback opened in another browser
+- [ ] Clicking Deny gives `cancelled`, and an earlier connection still works
+- [ ] A token is renewed after 7 days without the vendor doing anything
+- [ ] Removing our access inside Square shows `expired`. A Square outage does not
+- [ ] Disconnect cancels the token in Square, and the old token no longer works
+- [ ] A user who is not Owner or Admin gets `403` on connect and disconnect
+- [ ] One vendor with three locations gets three codes and three links
+- [ ] Changing a match or reconnecting keeps the same store code
+- [ ] A receipt scanned seconds after payment is found
 - [ ] A receipt from store A does not open at store B
 - [ ] Two payments with the same receipt number ask for the total
 - [ ] Five wrong tries pause the device for 15 minutes, also after a page refresh
@@ -643,4 +765,4 @@ Not needed for the current screens. They are described in [SQUARE_MISSING_FEATUR
 - [ ] A split bill gives several sales with one `order_id`
 - [ ] A review shows in the vendor panel within 10 seconds
 - [ ] Two people saving settings at once: the second gets `409`
-- [ ] No Square token appears in any response or log
+- [ ] No Square token or application secret appears in any response or log
